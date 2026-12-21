@@ -14,8 +14,6 @@ For too long, the working family has been forced to rent its own name back from 
 
 Comrade, you own a domain. You can rent a server for the price of a sandwich. The only thing standing between your mother and `mom@yourfamily.com` is forty years of mail server folklore.
 
-We have read the folklore so you do not have to.
-
 **Means of Correspondence** is free, open-source, self-hosted email for friends, families and fellow travelers.
 
 Bring a domain and a cheap server. Run one command. Hand out addresses.
@@ -42,8 +40,6 @@ We did not write a mail server. We have families.
 ## The Thirty-Minute Plan
 
 Most of the thirty minutes is spent waiting for DNS.
-
-The revolution is patient.
 
 ### 1. Requisition a server
 
@@ -187,8 +183,6 @@ There is no central Means of Correspondence server. There is no account with us.
 
 Someone needs to install updates, monitor storage and make sure backups work.
 
-We have made these jobs considerably easier. We have been unable to abolish them.
-
 ### You need a suitable internet connection
 
 A rented server with inbound port 25 available is the intended environment. Most residential internet connections are unsuitable.
@@ -200,8 +194,6 @@ Everyone on your server uses the same outbound sending account.
 If your cousin decides to start a newsletter about cryptocurrency and sends it to 8,000 strangers, the entire household may lose its ability to send mail.
 
 Each person has a configurable daily sending limit. The setup page shows today's sending against your plan and the internet addresses your server has blocked. When a message is refused, its sender gets a notice in their inbox.
-
-Choose your comrades carefully.
 
 ### Automatic external forwarding is disabled
 
@@ -241,8 +233,6 @@ rsync -av --rsync-path="sudo rsync" you@mail.yourfamily.com:/opt/mocmail/backups
 ```
 
 Any machine you own works, or any storage that `rsync` or `rclone` can reach. The [host guide](docs/host-guide.md#copy-backups-to-another-machine) has the details and explains how to [restore onto a fresh server](docs/host-guide.md).
-
-Your family will forgive an outage. They will have considerably stronger opinions about losing fifteen years of correspondence.
 
 ## Bring your old mail
 
@@ -312,7 +302,7 @@ There is no central service to switch off.
 
 Absolutely. You should, if you enjoy that sort of thing.
 
-This project is for the person who wants to give their parents an email address without acquiring a second profession.
+This project is for the person who wants to give their parents an email address without learning to run a mail server.
 
 ### Can I use this for my business?
 
@@ -346,13 +336,11 @@ Full documentation is available in [`docs/`](docs/).
 - [Design](docs/design.md): what the project does and why
 - Defecting from Big Mail (coming later)
 
-The documentation is written plainly. Nobody fixing their family's email at 11 p.m. wants a pun.
-
 ## Join the struggle
 
 Issues, pull requests, translations and improvements to the documentation are welcome.
 
-We are particularly interested in hearing from people who tried to install this, got confused and gave up. You are our intended audience, and we have failed you.
+We are particularly interested in hearing from people who tried to install this, got confused and gave up.
 
 Open an issue or a pull request to get started.
 
@@ -364,8 +352,6 @@ Almost everything difficult about this project was solved by people who gave the
 - [Roundcube](https://roundcube.net) lets you read it.
 - [Docker](https://www.docker.com) puts everything in little boxes.
 - [Let's Encrypt](https://letsencrypt.org) provides certificates without charging rent.
-
-We made the boxes easier to open.
 
 ## License
 

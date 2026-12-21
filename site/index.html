@@ -62,8 +62,7 @@
   <div class="measure">
     <h2 id="who-title">Who it is for</h2>
     <p>You own a domain. You can rent a server for the price of a sandwich. The only thing standing between your mother and <code>mom@yourfamily.com</code> is forty years of mail server folklore.</p>
-    <p>We have read the folklore so you do not have to.</p>
-    <p>This project is for the person who wants to give their parents an email address without acquiring a second profession. If you enjoy running a mail server by hand, install <a href="https://stalw.art">Stalwart</a> yourself. You will have a lovely time.</p>
+    <p>This project is for the person who wants to give their parents an email address without learning to run a mail server. If you enjoy running a mail server by hand, install <a href="https://stalw.art">Stalwart</a> yourself. You will have a lovely time.</p>
   </div>
 </section>
 
@@ -123,11 +122,11 @@
   <div class="measure">
     <h2 id="not-title">What it is not, yet</h2>
     <h3>You still have to run a server</h3>
-    <p>Someone needs to install updates, watch the storage and make sure the backups work. We have made these jobs considerably easier. We have been unable to abolish them.</p>
+    <p>Someone needs to install updates, watch the storage and make sure the backups work.</p>
     <h3>You need the right internet connection</h3>
     <p>A rented server with incoming port 25 open is the intended home. Most home internet connections will not do.</p>
     <h3>Your sending reputation is shared</h3>
-    <p>Everyone on your server uses the same sending account. If your cousin sends a cryptocurrency newsletter to 8,000 strangers, the whole household may lose the ability to send mail. Choose your comrades carefully.</p>
+    <p>Everyone on your server uses the same sending account. If your cousin sends a cryptocurrency newsletter to 8,000 strangers, the whole household may lose the ability to send mail.</p>
     <h3>Automatic forwarding to outside addresses is off</h3>
     <p>Forwarding other people's mail through a service allowed to send only from your own domains causes delivery problems. Vacation replies still work.</p>
     <h3>This is not end-to-end encrypted</h3>
@@ -149,7 +148,7 @@
 <section id="install" class="band band-install" aria-labelledby="install-title">
   <div class="measure">
     <h2 id="install-title">The Thirty-Minute Plan</h2>
-    <p>Most of the thirty minutes is spent waiting for DNS. The revolution is patient.</p>
+    <p>Most of the thirty minutes is spent waiting for DNS.</p>
     <ol class="steps">
       <li>
         <h3>Rent a server</h3>
@@ -194,14 +193,14 @@ sudo ./mocmail install mail.yourfamily.com</code></pre>
     <p>Your server makes a backup every night and keeps the newest seven. Those backups stay on the server, so they protect you from mistakes but not from a dead disk or a deleted server.</p>
     <p>Keep a copy somewhere else. The simplest is a computer at home that pulls the backups every night:</p>
 <pre><code>rsync -av --rsync-path="sudo rsync" you@mail.yourfamily.com:/opt/mocmail/backups/ ~/mocmail-backups/</code></pre>
-    <p>The <a href="https://github.com/jotra7/means-of-correspondence/blob/main/docs/host-guide.md#copy-backups-to-another-machine">host guide explains how to copy backups and restore them</a>. Your family will forgive an outage. They will have considerably stronger opinions about losing fifteen years of correspondence.</p>
+    <p>The <a href="https://github.com/jotra7/means-of-correspondence/blob/main/docs/host-guide.md#copy-backups-to-another-machine">host guide explains how to copy backups and restore them</a>.</p>
   </div>
 </section>
 
 <section id="join" class="band" aria-labelledby="join-title">
   <div class="measure">
     <h2 id="join-title">Join the struggle</h2>
-    <p>Issues, pull requests, translations and better documentation are welcome. We particularly want to hear from people who tried to install this, got confused and gave up. You are our intended audience, and we have failed you.</p>
+    <p>Issues, pull requests, translations and better documentation are welcome. We particularly want to hear from people who tried to install this, got confused and gave up.</p>
     <ul class="plain-list">
       <li><a href="https://github.com/jotra7/means-of-correspondence">The repository on GitHub</a></li>
       <li><a href="https://github.com/jotra7/means-of-correspondence/issues">Open an issue</a></li>
