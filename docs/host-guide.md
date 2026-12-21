@@ -32,7 +32,7 @@ webmail.example.com {
 }
 ```
 
-Other users and containers on the server can reach `127.0.0.1:8480` too. The secret tells your web server's requests apart from theirs: a request without it is refused. The secret is `MOC_PROXY_SECRET` in `/opt/mocmail/secrets.env`. Keep it only in root-owned files. After a restore, `mocmail restore` prints the blocks again with the secret from the backup; put those in place of the old ones.
+Other users and containers on the server can reach `127.0.0.1:8480` too. The secret tells your web server's requests apart from theirs: a request without it is refused. The secret is `MOC_PROXY_SECRET` in `/opt/mocmail/secrets.env`. Keep it only in files that only root and the web server can read. Caddy's Caddyfile is often readable by everyone; change that with `sudo chown root:caddy /etc/caddy/Caddyfile` and `sudo chmod 640 /etc/caddy/Caddyfile`. After a restore, `mocmail restore` prints the blocks again with the secret from the backup; put those in place of the old ones.
 
 Your web server must keep doing these things:
 
