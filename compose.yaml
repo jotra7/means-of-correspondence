@@ -1,0 +1,102 @@
+# Means of Correspondence. Run through mocmail, which passes
+# --env-file /opt/mocmail/compose.env (MOC_HOSTNAME, MOC_WEBMAIL_HOSTNAME and
+# MOC_DEFAULT_DOMAIN, not secret).
+
+services:
+  stalwart:
+    image: stalwartlabs/stalwart:v1@sha256:da0483a0799aee8ceba5233e85c89ca7aff26ad07c4b14aeab4c56a2e37d402a
+    restart: unless-stopped
+    hostname: ${MOC_HOSTNAME:?set MOC_HOSTNAME}
+    ports:
+      - "25:25"
+      - "465:465"
+      - "993:993"
+    volumes:
+      - stalwart-data:/var/lib/stalwart
+      - stalwart-etc:/etc/stalwart
+    networks: [moc]
+
+  front:
+    build: ./front
+    image: moc-front:local
+    restart: unless-stopped
+    env_file: &front-env-file
+      - path: /opt/mocmail/secrets.env
+        required: false
+    environment: &front-environment
+      MOC_HOSTNAME: ${MOC_HOSTNAME:?set MOC_HOSTNAME}
+      MOC_WEBMAIL_HOSTNAME: ${MOC_WEBMAIL_HOSTNAME:?set MOC_WEBMAIL_HOSTNAME}
+      MOC_DEFAULT_DOMAIN: ${MOC_DEFAULT_DOMAIN:-}
+      STALWART_URL: http://stalwart:8080
+      MOC_DB: /data/front.sqlite3
+    volumes:
+      - front-data:/data
+    depends_on: [stalwart]
+    networks:
+      moc:
+        # Stalwart never blocks this address (provision configure adds it to
+        # its allowed list); the front limits wrong passwords itself.
+        ipv4_address: 10.213.71.3
+
+  # mocmail runs provision commands here (docker compose run --rm tools).
+  # Same image as the front, but without the front's fixed address, so it can
+  # run while the front is up. Never started by "up".
+  tools:
+    image: moc-front:local
+    pull_policy: never
+    profiles: [tools]
+    env_file: *front-env-file
+    environment: *front-environment
+    volumes:
+      - front-data:/data
+    depends_on: [stalwart]
+    networks: [moc]
+
+  roundcube:
+    image: roundcube/roundcubemail:1.6.22-apache@sha256:6792e1ed8f40a84c2b98e19d5b6b86ff1d6a5118e9ffc1ee64fb0912962946ca
+    restart: unless-stopped
+    environment:
+      MOC_HOSTNAME: ${MOC_HOSTNAME:?set MOC_HOSTNAME}
+      MOC_WEBMAIL_HOSTNAME: ${MOC_WEBMAIL_HOSTNAME:?set MOC_WEBMAIL_HOSTNAME}
+    volumes:
+      - roundcube-data:/var/roundcube/db
+      - ./roundcube/config.inc.php:/var/roundcube/config/moc.inc.php:ro
+      - ./roundcube/plugins/moc_limit:/var/www/html/plugins/moc_limit:ro
+    depends_on: [stalwart]
+    networks:
+      moc:
+        # Stalwart never blocks this address (provision configure adds it to
+        # its allowed list); the moc_limit plugin and the front limit sign-ins per
+        # client address, and Roundcube limits wrong passwords per account.
+        ipv4_address: 10.213.71.4
+
+  caddy:
+    image: caddy:2@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    restart: unless-stopped
+    environment:
+      MOC_HOSTNAME: ${MOC_HOSTNAME:?set MOC_HOSTNAME}
+      MOC_WEBMAIL_HOSTNAME: ${MOC_WEBMAIL_HOSTNAME:?set MOC_WEBMAIL_HOSTNAME}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [stalwart, front, roundcube]
+    networks:
+      moc:
+        ipv4_address: 10.213.71.2
+
+networks:
+  moc:
+    ipam:
+      config:
+        - subnet: 10.213.71.0/24
+          ip_range: 10.213.71.128/25
+
+volumes:
+  stalwart-data:
+  stalwart-etc:
+  front-data:
+  roundcube-data:
+  caddy-data:

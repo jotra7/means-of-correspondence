@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Domains</h2>
+{% for m in flash %}<p role="status">{{ m }}</p>{% endfor %}
+{% for m in errors %}<p class="error" role="alert">{{ m }}</p>{% endfor %}
+<ul>
+{% for d in domains %}
+<li><a href="/setup/domains/{{ d.name }}">{{ d.name }}</a>{% if d.is_default %} (main domain){% endif %}</li>
+{% endfor %}
+</ul>
+<h3>Add a domain</h3>
+<form method="post" action="/setup/domains">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Domain name
+<input name="domain" type="text" value="{{ value }}" autocomplete="off" autocapitalize="none" placeholder="ourfamily.com" required></label>
+<button type="submit">Add</button>
+</form>
+<p><a href="/setup">Back to setup</a></p>
+{% endblock %}

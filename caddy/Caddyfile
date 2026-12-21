@@ -1,0 +1,77 @@
+# Caddy proves its certificates on port 443 (TLS-ALPN) so port 80 can reach
+# Stalwart's own ACME challenge. Stalwart's /jmap and management pages have no route here.
+#
+# Two sites: the mail hostname (setup pages, personal pages, invitations,
+# calendars and contacts) and the webmail hostname (Roundcube only). Webmail
+# has its own hostname so a page shown in webmail cannot use the host's
+# signed-in setup session: the front's cookies have no Domain attribute, so
+# browsers never send them to the webmail hostname.
+
+{
+	# Caddy's own admin API stays inside the container.
+	admin off
+}
+
+# Port 80: Stalwart answers ACME challenges, everything else goes to HTTPS.
+http://{$MOC_HOSTNAME} {
+	handle /.well-known/acme-challenge/* {
+		reverse_proxy stalwart:8080
+	}
+	handle {
+		redir https://{host}{uri} permanent
+	}
+}
+
+http://{$MOC_WEBMAIL_HOSTNAME} {
+	redir https://{host}{uri} permanent
+}
+
+# Port 443, mail hostname
+{$MOC_HOSTNAME} {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+
+	@dav path /dav/* /.well-known/caldav /.well-known/carddav
+	handle @dav {
+		reverse_proxy stalwart:8080
+	}
+
+	# Webmail moved to its own hostname. Old links and bookmarks follow.
+	handle /webmail {
+		redir https://{$MOC_WEBMAIL_HOSTNAME}/ 308
+	}
+	handle_path /webmail/* {
+		redir https://{$MOC_WEBMAIL_HOSTNAME}{uri} 308
+	}
+
+	# Internal routes are for webmail's own calls to the front, never for outside.
+	@internal path /internal /internal/*
+	handle @internal {
+		respond "Not found." 404
+	}
+
+	handle {
+		header X-Frame-Options DENY
+		header Content-Security-Policy "frame-ancestors 'none'"
+		reverse_proxy front:8000
+	}
+}
+
+# Port 443, webmail hostname
+{$MOC_WEBMAIL_HOSTNAME} {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+
+	reverse_proxy roundcube:80 {
+		# Roundcube reads the client address from X-Forwarded-For (which
+		# Caddy sets itself, replacing any value from the client) and,
+		# failing that, from X-Real-IP. Never pass one from the client.
+		header_up -X-Real-IP
+	}
+}

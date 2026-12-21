@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Setup</h2>
+{% for m in flash %}<p role="status">{{ m }}</p>{% endfor %}
+<p>You are signed in as the host.</p>
+<p><a href="/setup/people">People</a></p>
+<p><a href="/setup/sending">Sending</a></p>
+<p><a href="/setup/domains">Domains</a></p>
+
+<h3>Blocked addresses</h3>
+{% if reload_pending %}
+<p class="error" role="alert">{{ reload_message }}</p>
+<form method="post" action="/setup/blocked/reload" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit">Try again</button>
+</form>
+{% endif %}
+{% if blocked_error %}
+<p class="error" role="alert">{{ blocked_error }}</p>
+{% elif not blocked %}
+<p>No addresses are blocked.</p>
+{% else %}
+<p>The mail server refuses every connection from these internet addresses.</p>
+<table>
+<thead><tr><th>Address</th><th>Reason</th><th>Since</th><th>Ends</th><th></th></tr></thead>
+<tbody>
+{% for b in blocked %}
+<tr>
+<td><code>{{ b.address }}</code></td>
+<td>{{ b.reason }}</td>
+<td>{{ b.since }}</td>
+<td>{{ b.ends }}</td>
+<td><form method="post" action="/setup/blocked/{{ b.id }}/unblock" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit">Unblock</button>
+</form></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+
+<form method="post" action="/setup/signout" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit" class="link">Sign out</button>
+</form>
+{% endblock %}

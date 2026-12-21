@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>{{ person.name or person.address }}</h2>
+{% for m in flash %}<p role="status">{{ m }}</p>{% endfor %}
+{% for m in notices %}<p role="status">{{ m }}</p>{% endfor %}
+<p>Your address: <strong>{{ person.address }}</strong></p>
+
+<h3>Set up iPhone, iPad or Mac</h3>
+<p><a href="/me/profile.mobileconfig" download>Set up iPhone, iPad or Mac</a></p>
+<ul>
+<li>iPhone or iPad: download it in Safari. Then open Settings and tap "Profile Downloaded" near the top (or General, then VPN &amp; Device Management). Tap Install.</li>
+<li>Mac: open the downloaded file. Then open System Settings, General, Device Management (on older macOS: Privacy &amp; Security, Profiles), and install it.</li>
+<li>Your device asks for your password three times, once each for mail, calendar and contacts.</li>
+</ul>
+
+<h3>Other mail apps</h3>
+<table>
+<tbody>
+<tr><th>Incoming (IMAP)</th><td><code>{{ hostname }}</code>, port 993, SSL</td></tr>
+<tr><th>Outgoing (SMTP)</th><td><code>{{ hostname }}</code>, port 465, SSL</td></tr>
+<tr><th>User name</th><td><code>{{ person.address }}</code></td></tr>
+<tr><th>Calendar and contacts</th><td>Server <code>https://{{ hostname }}</code></td></tr>
+</tbody>
+</table>
+
+<h3>Webmail</h3>
+<p><a href="https://{{ webmail_hostname }}/">Open webmail</a> at <code>{{ webmail_hostname }}</code></p>
+
+<h3>Change password</h3>
+{% if password_error %}<p class="error" role="alert">{{ password_error }}</p>{% endif %}
+<form method="post" action="/me/password">
+<input type="hidden" name="token" value="{{ token }}">
+<input type="hidden" name="username" value="{{ person.address }}" autocomplete="username">
+<label>Current password
+<input name="current" type="password" autocomplete="current-password" required></label>
+<label>New password (at least 12 characters)
+<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
+<label>New password again
+<input name="password2" type="password" autocomplete="new-password" minlength="12" required></label>
+<button type="submit">Change password</button>
+</form>
+
+<h3>Who can see my calendar</h3>
+{% if unshare_error %}<p class="error" role="alert">{{ unshare_other }}: {{ unshare_error }}</p>{% endif %}
+{% if shares_error %}<p class="error" role="alert">{{ shares_error }}</p>
+{% elif not shares %}<p>Only you.</p>
+{% else %}
+<table>
+<thead><tr><th>Address</th><th>They can</th><th></th></tr></thead>
+<tbody>
+{% for s in shares %}
+<tr>
+<td><code>{{ s.address }}</code></td>
+<td>{% if s.can_edit %}Edit{% else %}View{% endif %}</td>
+<td><form method="post" action="/me/unshare" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+<input type="hidden" name="other" value="{{ s.address }}">
+<label>Your password
+<input name="password" type="password" autocomplete="current-password" required></label>
+<button type="submit">Stop sharing</button>
+</form></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+
+<h3>Share my calendar</h3>
+{% if share_error %}<p class="error" role="alert">{{ share_error }}</p>{% endif %}
+<form method="post" action="/me/share">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Their address
+<input name="other" type="email" autocomplete="off" autocapitalize="none" value="{{ share_other or '' }}" required></label>
+<label>They can
+<select name="level">
+<option value="view"{% if share_level != "edit" %} selected{% endif %}>View</option>
+<option value="edit"{% if share_level == "edit" %} selected{% endif %}>Edit</option>
+</select></label>
+<label>Your password
+<input name="password" type="password" autocomplete="current-password" required></label>
+<button type="submit">Share</button>
+</form>
+
+<form method="post" action="/me/signout" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit" class="link">Sign out</button>
+</form>
+{% endblock %}

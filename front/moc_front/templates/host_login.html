@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Host sign in</h2>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="/setup/login">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Host password
+<input name="password" type="password" autocomplete="current-password" required></label>
+<button type="submit">Sign in</button>
+</form>
+{% endblock %}

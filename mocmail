@@ -1,0 +1,949 @@
+#!/usr/bin/env bash
+# mocmail: install and look after a Means of Correspondence server.
+#
+#   sudo ./mocmail install [--yes] [--webmail <webmail hostname>] <mail hostname>
+#   sudo ./mocmail status
+#   sudo ./mocmail backup | restore <file> | update | backup-timer
+#   sudo ./mocmail reset-host-password
+#
+# Secrets live in /opt/mocmail/secrets.env (root only). This script never
+# prints a secret value. The one-time setup code is printed once, at install.
+
+set -Eeuo pipefail
+
+REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+STATE_DIR=/opt/mocmail
+SECRETS="$STATE_DIR/secrets.env"
+COMPOSE_ENV="$STATE_DIR/compose.env"
+PROJECT=mocmail
+PORTS=(25 80 443 465 993)
+MOC_SUBNET=10.213.71.0/24
+DOCKER_URL=https://docs.docker.com/engine/install/
+
+say() { printf '%s\n' "$*"; }
+stop() { printf '%s\n' "$*" >&2; exit 1; }
+
+dc() {
+	docker compose -p "$PROJECT" --env-file "$COMPOSE_ENV" -f "$REPO/compose.yaml" "$@"
+}
+
+# Run a provision command in a one-off container from the front's image
+# (the tools service, which has no fixed address).
+provision() {
+	dc run --rm -T -v "$REPO/stalwart:/moc/stalwart:ro" "$@"
+}
+
+need_root() {
+	[ "$(id -u)" -eq 0 ] || stop "Run this as root, for example: sudo $0 $*"
+}
+
+# One mocmail command at a time: install, backup (the nightly timer too),
+# restore, update and reset-host-password hold this lock while they run.
+LOCK_FILE=$STATE_DIR/.lock
+LOCKED=0
+take_lock() {
+	[ "$LOCKED" -eq 0 ] || return 0
+	command -v flock >/dev/null 2>&1 || stop "The flock command is missing. Install util-linux and run this again."
+	if [ "${1:-}" = inherited ]; then
+		# update-continue runs with the lock its update took (file descriptor 9).
+		flock -n 9 2>/dev/null || stop "Run this through: sudo $0 update"
+	else
+		mkdir -p "$STATE_DIR"
+		chmod 700 "$STATE_DIR"
+		(umask 077 && : >>"$LOCK_FILE") || stop "Could not open $LOCK_FILE."
+		exec 9>>"$LOCK_FILE"
+		flock -n 9 || stop "Another mocmail command is running. Try again when it finishes."
+	fi
+	LOCKED=1
+}
+
+YES=0
+ask_to_continue() {
+	if [ "$YES" -eq 1 ]; then
+		say "Continuing (--yes)."
+		return
+	fi
+	if [ ! -t 0 ]; then
+		stop "Stopped. Run again with --yes to continue without this question."
+	fi
+	local answer
+	read -r -p "Continue? [y/N] " answer
+	case "$answer" in
+		y | Y | yes | YES) ;;
+		*) stop "Stopped. Nothing was changed." ;;
+	esac
+}
+
+# ---- network helpers -------------------------------------------------------
+
+ip_to_int() {
+	local a b c d
+	IFS=. read -r a b c d <<<"$1"
+	printf '%s' $(((a << 24) + (b << 16) + (c << 8) + d))
+}
+
+# Print "start end" for an IPv4 network like 10.0.0.0/8 (or a single address).
+net_range() {
+	local addr=${1%/*} bits=32 start size
+	[[ "$1" == */* ]] && bits=${1#*/}
+	start=$(ip_to_int "$addr")
+	size=$((1 << (32 - bits)))
+	start=$((start - start % size))
+	printf '%s %s' "$start" $((start + size - 1))
+}
+
+overlaps_moc_subnet() {
+	local s1 e1 s2 e2
+	read -r s1 e1 <<<"$(net_range "$MOC_SUBNET")"
+	read -r s2 e2 <<<"$(net_range "$1")"
+	[ "$s1" -le "$e2" ] && [ "$s2" -le "$e1" ]
+}
+
+# ---- install checks ----------------------------------------------------------
+
+check_docker() {
+	if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+		stop "Docker Engine is not installed or not running. Install it from $DOCKER_URL and run this again."
+	fi
+	if ! docker compose version >/dev/null 2>&1; then
+		stop "The Docker Compose plugin is missing ('docker compose version' failed). Install it from $DOCKER_URL and run this again."
+	fi
+}
+
+check_no_existing_server() {
+	if [ -e "$SECRETS" ] || docker volume inspect "${PROJECT}_stalwart-data" >/dev/null 2>&1; then
+		stop "This server already has a mail server. To update it, run: mocmail update"
+	fi
+}
+
+check_ports_free() {
+	local used=() port
+	for port in "${PORTS[@]}"; do
+		if ss -ltnH | awk '{print $4}' | grep -Eq "[:.]${port}\$"; then
+			used+=("$port")
+		fi
+	done
+	if [ "${#used[@]}" -gt 0 ]; then
+		stop "These ports are already in use on this server: ${used[*]}. Stop whatever uses them and run this again. Check with: ss -ltnp"
+	fi
+}
+
+check_hostname_points_here() {
+	local host=$1 resolved locals addr
+	resolved=$(getent ahosts "$host" | awk '{print $1}' | sort -u || true)
+	locals=$(ip -o addr show | awk '{print $4}' | cut -d/ -f1)
+	for addr in $resolved; do
+		if grep -qxF "$addr" <<<"$locals"; then
+			return
+		fi
+	done
+	if [ -z "$resolved" ]; then
+		say "Warning: $host does not resolve to any address yet."
+	else
+		say "Warning: $host resolves to $(echo $resolved), which is not an address on this machine."
+	fi
+	say "That is fine if this server is behind NAT and those ports are forwarded to it."
+	say "Otherwise point the hostname's DNS record at this server first."
+	ask_to_continue
+}
+
+# The hostname's IPv6 (AAAA) addresses, one per line. getent lists the IPv4
+# addresses too, written as ::ffff:a.b.c.d; those are left out.
+ipv6_addresses() {
+	getent ahostsv6 "$1" 2>/dev/null | awk '{print $1}' | grep -v '^::ffff:' | sort -u || true
+}
+
+# Warn when a hostname has an AAAA record. Docker passes IPv6 connections on
+# from one inside address, so every IPv6 visitor would share one sign-in limit.
+warn_ipv6() {
+	local host=$1 found
+	found=$(ipv6_addresses "$host")
+	[ -n "$found" ] || return 1
+	say "Warning: $host has an IPv6 (AAAA) record: $(echo $found)."
+	say "This server cannot tell IPv6 visitors apart, so one person's wrong passwords"
+	say "would block sign-in for everyone who comes over IPv6. Remove the AAAA record"
+	say "and keep only the A record."
+	return 0
+}
+
+check_firewall() {
+	local found=0
+	if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+		found=1
+		say "The ufw firewall is on. Open the mail ports with:"
+		say "  sudo ufw allow 25,80,443,465,993/tcp"
+	fi
+	if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
+		found=1
+		say "The firewalld firewall is on. Open the mail ports with:"
+		say "  sudo firewall-cmd --permanent --add-port={25,80,443,465,993}/tcp"
+		say "  sudo firewall-cmd --reload"
+	fi
+	if command -v nft >/dev/null 2>&1 &&
+		nft list ruleset 2>/dev/null | grep -Eq 'hook (input|forward) .*policy drop'; then
+		found=1
+		say "This server has nftables rules that drop incoming or forwarded traffic by default."
+		say "Make sure they let TCP ports 25, 80, 443, 465 and 993 reach Docker's published ports."
+	fi
+	if [ "$found" -eq 1 ]; then
+		say "These ports must be open from the internet: 25, 80, 443, 465 and 993 (TCP)."
+		say "This install does not change the firewall."
+		ask_to_continue
+	fi
+}
+
+check_subnet_free() {
+	local net
+	local nets
+	nets=$(
+		ip -4 route show | awk '{print $1}' | grep -v '^default$' || true
+		docker network ls -q | xargs -r docker network inspect \
+			--format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | tr ' ' '\n' | grep -F . | grep -v : || true
+	)
+	for net in $nets; do
+		[[ "$net" =~ ^[0-9.]+(/[0-9]+)?$ ]] || continue
+		if overlaps_moc_subnet "$net"; then
+			stop "This server already uses the network $net, which overlaps $MOC_SUBNET that Means of Correspondence needs for its containers. Nothing was changed."
+		fi
+	done
+}
+
+# ---- install steps -----------------------------------------------------------
+
+write_files() {
+	local host=$1 domain=$2 webmail=$3
+	umask 077
+	mkdir -p "$STATE_DIR"
+	chmod 700 "$STATE_DIR"
+	printf 'MOC_HOSTNAME=%s\nMOC_WEBMAIL_HOSTNAME=%s\nMOC_DEFAULT_DOMAIN=%s\n' \
+		"$host" "$webmail" "$domain" >"$COMPOSE_ENV"
+	{
+		printf "MOC_HOSTNAME='%s'\n" "$host"
+		printf "MOC_DEFAULT_DOMAIN='%s'\n" "$domain"
+		printf "MOC_SECRET_KEY='%s'\n" "$(openssl rand -hex 32)"
+		printf "MOC_POSTMASTER_SECRET='%s'\n" "$(openssl rand -hex 24)"
+	} >"$SECRETS"
+	chmod 600 "$SECRETS" "$COMPOSE_ENV"
+}
+
+# Read Stalwart's temporary admin password from its first-start log.
+read_temporary_password() {
+	local i password=""
+	for i in $(seq 1 60); do
+		password=$(dc logs --no-color --no-log-prefix stalwart 2>&1 |
+			grep -A8 'bootstrap mode' | sed -n 's/^[[:space:]]*password:[[:space:]]*//p' | head -n1 || true)
+		if [ -n "$password" ]; then
+			printf '%s' "$password"
+			return
+		fi
+		sleep 2
+	done
+	return 1
+}
+
+wait_for_roundcube() {
+	local deadline=$((SECONDS + 180))
+	while [ "$SECONDS" -lt "$deadline" ]; do
+		if dc exec -T front python -c \
+			'import urllib.request; urllib.request.urlopen("http://roundcube/", timeout=5)' \
+			>/dev/null 2>&1; then
+			return 0
+		fi
+		sleep 5
+	done
+	return 1
+}
+
+# True once Caddy answers port 80 for the challenge path with Stalwart's own
+# reply (404 for an unknown token), not its redirect to HTTPS.
+wait_for_challenge_route() {
+	local host=$1 deadline=$((SECONDS + 120))
+	while [ "$SECONDS" -lt "$deadline" ]; do
+		if dc exec -T front python -c '
+import http.client, sys
+c = http.client.HTTPConnection("caddy", 80, timeout=5)
+c.request("GET", "/.well-known/acme-challenge/mocmail-check", headers={"Host": sys.argv[1]})
+r = c.getresponse()
+sys.exit(0 if r.status == 404 and "problem+json" in (r.getheader("Content-Type") or "") else 1)
+' "$host" >/dev/null 2>&1; then
+			return 0
+		fi
+		sleep 3
+	done
+	return 1
+}
+
+cert_ok() {
+	local host=$1 port=$2
+	openssl s_client -connect "127.0.0.1:$port" -servername "$host" \
+		-verify_hostname "$host" -verify_return_error </dev/null >/dev/null 2>&1
+}
+
+wait_for_certificates() {
+	local host=$1 webmail=$2 deadline=$((SECONDS + 300)) mail_ok=0 web_ok=0 webmail_ok=0
+	while [ "$SECONDS" -lt "$deadline" ]; do
+		[ "$mail_ok" -eq 1 ] || { cert_ok "$host" 993 && mail_ok=1; } || true
+		[ "$web_ok" -eq 1 ] || { cert_ok "$host" 443 && web_ok=1; } || true
+		[ "$webmail_ok" -eq 1 ] || { cert_ok "$webmail" 443 && webmail_ok=1; } || true
+		if [ "$mail_ok" -eq 1 ] && [ "$web_ok" -eq 1 ] && [ "$webmail_ok" -eq 1 ]; then
+			return 0
+		fi
+		sleep 10
+	done
+	[ "$mail_ok" -eq 1 ] || say "Warning: no valid certificate on port 993 (mail apps) yet."
+	[ "$web_ok" -eq 1 ] || say "Warning: no valid certificate on port 443 (web pages) yet."
+	[ "$webmail_ok" -eq 1 ] || say "Warning: no valid certificate for $webmail (webmail) yet."
+	say "Check that ports 80 and 443 are reachable from the internet and that"
+	say "$host and $webmail have DNS records pointing at this server. Certificates"
+	say "are retried on their own; check later with: sudo $0 status"
+	return 1
+}
+
+install_failed() {
+	say "" >&2
+	say "The install stopped before it finished (step: $STEP)." >&2
+	say "No mail has been received yet. To start again from nothing, remove the" >&2
+	say "half-made server and run the install again:" >&2
+	say "  sudo docker compose -p $PROJECT --env-file $COMPOSE_ENV -f $REPO/compose.yaml down -v" >&2
+	say "  sudo rm -r $STATE_DIR" >&2
+}
+
+cmd_install() {
+	local host="" webmail=""
+	local usage="Usage: $0 install [--yes] [--webmail <webmail hostname>] <mail hostname>"
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--yes | -y) YES=1 ;;
+			--webmail)
+				[ $# -ge 2 ] || stop "$usage"
+				webmail=$2
+				shift
+				;;
+			-*) stop "Unknown option: $1" ;;
+			*) [ -z "$host" ] || stop "$usage"; host=$1 ;;
+		esac
+		shift
+	done
+	[ -n "$host" ] || stop "$usage, for example mail.example.com"
+	host=$(tr '[:upper:]' '[:lower:]' <<<"$host")
+	local label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+	if ! [[ "$host" =~ ^$label(\.$label){2,}$ ]]; then
+		stop "$host is not a mail hostname. Use a name like mail.example.com."
+	fi
+	local domain=${host#*.}
+	webmail=$(tr '[:upper:]' '[:lower:]' <<<"${webmail:-webmail.$domain}")
+	if ! [[ "$webmail" =~ ^$label(\.$label)+$ ]]; then
+		stop "$webmail is not a hostname. Use a name like webmail.example.com."
+	fi
+	[ "$webmail" != "$host" ] || stop "Webmail needs its own hostname, not $host. Use a name like webmail.$domain."
+
+	need_root install "$host"
+	take_lock
+	require_root_owned_checkout
+	check_docker
+	check_no_existing_server
+	check_ports_free
+	check_hostname_points_here "$host"
+	check_hostname_points_here "$webmail"
+	local v6=0
+	warn_ipv6 "$host" && v6=1
+	warn_ipv6 "$webmail" && v6=1
+	[ "$v6" -eq 0 ] || ask_to_continue
+	check_firewall
+	check_subnet_free
+
+	say "Installing Means of Correspondence for $host (addresses @$domain, webmail at $webmail)."
+	write_files "$host" "$domain" "$webmail"
+
+	STEP="start"
+	trap install_failed ERR
+	dc build -q front
+	dc up -d --quiet-pull stalwart
+
+	STEP="first-run setup"
+	local password
+	if ! password=$(read_temporary_password); then
+		say "The mail server did not print its first-start sign-in. See: sudo docker compose -p $PROJECT logs stalwart" >&2
+		install_failed
+		exit 1
+	fi
+	export MOC_BOOTSTRAP_USER=admin MOC_BOOTSTRAP_PASSWORD="$password"
+	provision -u 0 -v "$STATE_DIR:$STATE_DIR" \
+		-e MOC_BOOTSTRAP_USER -e MOC_BOOTSTRAP_PASSWORD \
+		tools python -m moc_front.provision bootstrap
+	unset MOC_BOOTSTRAP_USER MOC_BOOTSTRAP_PASSWORD password
+	dc restart stalwart
+
+	STEP="mail server settings"
+	provision tools python -m moc_front.provision configure
+	dc restart stalwart
+
+	STEP="starting everything"
+	dc up -d --quiet-pull
+	trap - ERR
+
+	local warn=0
+	say "Waiting for webmail to start (up to 3 minutes)..."
+	if ! wait_for_roundcube; then
+		warn=1
+		say "Warning: webmail did not answer within 3 minutes. Check: sudo docker compose -p $PROJECT logs roundcube"
+	fi
+	STEP="certificate request"
+	say "Waiting for the web server to pass certificate checks to the mail server..."
+	if wait_for_challenge_route "$host"; then
+		trap install_failed ERR
+		provision tools python -m moc_front.provision certificate
+		trap - ERR
+	else
+		warn=1
+		say "Warning: the web server did not pass /.well-known/acme-challenge/ to the mail server"
+		say "within 2 minutes, so no mail certificate was requested. Check: sudo docker compose -p $PROJECT logs caddy"
+	fi
+	say "Waiting for certificates (up to 5 minutes)..."
+	wait_for_certificates "$host" "$webmail" || warn=1
+
+	STEP="setup code"
+	trap install_failed ERR
+	local code
+	code=$(provision tools python -m moc_front.provision setup-code)
+	trap - ERR
+
+	say ""
+	install_backup_timer || say "Warning: the daily backup was not scheduled. Run: sudo $0 backup-timer"
+	say "Means of Correspondence is installed."
+	say ""
+	say "Open https://$host/setup and enter this setup code:"
+	say ""
+	say "    $code"
+	say ""
+	say "It is shown only this once. Anyone who has it can claim the setup page."
+	say "Webmail is at https://$webmail/"
+	[ "$warn" -eq 0 ] || say "Some checks above need attention before mail apps and the web pages work."
+}
+
+# ---- status ------------------------------------------------------------------
+
+cert_expiry() {
+	local host=$1 port=$2 end
+	end=$(openssl s_client -connect "127.0.0.1:$port" -servername "$host" </dev/null 2>/dev/null |
+		openssl x509 -noout -enddate 2>/dev/null | sed 's/^notAfter=//' || true)
+	if [ -z "$end" ]; then
+		say "  $host port $port: no certificate"
+	elif cert_ok "$host" "$port"; then
+		say "  $host port $port: valid until $end"
+	else
+		say "  $host port $port: NOT VALID (expires $end)"
+	fi
+}
+
+# One status line about where a hostname points. Never asks a question.
+dns_report() {
+	local host=$1 resolved locals addr
+	resolved=$(getent ahostsv4 "$host" 2>/dev/null | awk '{print $1}' | sort -u || true)
+	locals=$(ip -o addr show | awk '{print $4}' | cut -d/ -f1)
+	if [ -z "$resolved" ]; then
+		say "  $host: does not resolve. Add an A record pointing at this server."
+	else
+		local here=0
+		for addr in $resolved; do
+			grep -qxF "$addr" <<<"$locals" && here=1
+		done
+		if [ "$here" -eq 1 ]; then
+			say "  $host: $(echo $resolved) (this server)"
+		else
+			say "  $host: $(echo $resolved), not an address on this machine (fine behind NAT with the ports forwarded)"
+		fi
+	fi
+	warn_ipv6 "$host" | sed 's/^/  /' || true
+}
+
+cmd_status() {
+	need_root status
+	[ -e "$SECRETS" ] && [ -e "$COMPOSE_ENV" ] || stop "No mail server is installed here."
+	check_docker
+	local host webmail
+	host=$(sed -n 's/^MOC_HOSTNAME=//p' "$COMPOSE_ENV")
+	webmail=$(sed -n 's/^MOC_WEBMAIL_HOSTNAME=//p' "$COMPOSE_ENV")
+	say "Mail server: $host"
+	say "Webmail: ${webmail:-not set (run: sudo $0 update)}"
+	say ""
+	say "DNS:"
+	dns_report "$host"
+	[ -z "$webmail" ] || dns_report "$webmail"
+	say ""
+	say "Services:"
+	dc ps -a --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
+	say ""
+	say "Certificates:"
+	cert_expiry "$host" 993
+	cert_expiry "$host" 443
+	[ -z "$webmail" ] || cert_expiry "$webmail" 443
+	say ""
+	say "Settings in $SECRETS (names only):"
+	sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/  \1/p' "$SECRETS"
+}
+
+# ---- backup, restore, update ---------------------------------------------------
+
+BACKUP_DIR=$STATE_DIR/backups
+BACKUP_KEEP=7
+VOLUMES=(stalwart-data stalwart-etc front-data roundcube-data)
+UNIT_DIR=/etc/systemd/system
+
+# Run a shell command in a one-off container from the front's image, with the
+# four volumes mounted at /v/<name>. Usage: volume_run ro|rw [docker options] -- <sh arguments>
+volume_run() {
+	local mode=$1 opts=() v
+	shift
+	for v in "${VOLUMES[@]}"; do
+		opts+=(-v "${PROJECT}_$v:/v/$v:$mode")
+	done
+	while [ "$1" != "--" ]; do
+		opts+=("$1")
+		shift
+	done
+	shift
+	docker run --rm -u 0 --entrypoint sh "${opts[@]}" moc-front:local "$@"
+}
+
+need_front_image() {
+	docker image inspect moc-front:local >/dev/null 2>&1 ||
+		stop "The front image is missing. Run: sudo $0 update, or build it with: sudo docker compose -p $PROJECT --env-file $COMPOSE_ENV -f $REPO/compose.yaml build front"
+}
+
+need_installed() {
+	[ -e "$SECRETS" ] && [ -e "$COMPOSE_ENV" ] || stop "No mail server is installed here."
+}
+
+# Print "<people> <domains>" from the running Stalwart, or nothing if it fails.
+stalwart_counts() {
+	provision tools python -m moc_front.provision counts 2>/dev/null | tail -n1
+}
+
+# Compose calls that need no repo file (stop, start, ps), so the nightly backup
+# runs from the root-owned copy without reading the checkout.
+dcp() { docker compose -p "$PROJECT" "$@"; }
+
+# Set by cmd_backup; the EXIT trap reads them after the function has returned.
+stopped=0
+partial=""
+KEEP_BACKUP=""
+restart_after_backup() {
+	if [ "$stopped" -eq 1 ]; then
+		say "Starting stalwart, front and roundcube again."
+		dcp start stalwart front roundcube >/dev/null
+		stopped=0
+	fi
+}
+
+cmd_backup() {
+	need_root backup
+	need_installed
+	take_lock
+	check_docker
+	need_front_image
+	umask 077
+	mkdir -p "$BACKUP_DIR"
+	chmod 700 "$BACKUP_DIR"
+	local stamp file
+	stamp=$(date -u +%Y%m%d-%H%M%SZ)
+	file="$BACKUP_DIR/mocmail-$stamp.tar.gz"
+	partial="$file.partial"
+	stopped=1
+
+	say "Stopping stalwart, front and roundcube for a moment. Sending servers retry mail sent now."
+	trap 'restart_after_backup; rm -f "$partial"' EXIT
+	dcp stop stalwart front roundcube >/dev/null
+	if ! volume_run ro -v "$SECRETS:/v/secrets.env:ro" -- \
+		-c 'cd /v && tar -cz stalwart-data stalwart-etc front-data roundcube-data secrets.env' >"$partial"; then
+		stop "The backup failed. Nothing was kept. Stalwart, front and roundcube are being started again."
+	fi
+	restart_after_backup
+	trap - EXIT
+
+	# The file must list all five items before it counts as a backup.
+	local names
+	names=$(tar -tzf "$partial" | cut -d/ -f1 | sort -u | tr '\n' ' ')
+	if [ "$names" != "front-data roundcube-data secrets.env stalwart-data stalwart-etc " ]; then
+		rm -f "$partial"
+		stop "The backup file did not hold everything. It was removed. Nothing else was changed."
+	fi
+	chmod 600 "$partial"
+	mv "$partial" "$file"
+	chown root:root "$file"
+
+	# Keep the newest BACKUP_KEEP, and never the file a restore is reading.
+	local keep="" n=0 old
+	[ -z "$KEEP_BACKUP" ] || keep=$(readlink -f -- "$KEEP_BACKUP")
+	while IFS= read -r old; do
+		n=$((n + 1))
+		[ "$n" -gt "$BACKUP_KEEP" ] || continue
+		if [ -n "$keep" ] && [ "$(readlink -f -- "$old")" = "$keep" ]; then
+			continue
+		fi
+		rm -f -- "$old"
+	done < <(ls -1 "$BACKUP_DIR"/mocmail-*.tar.gz | sort -r)
+
+	local i
+	for i in $(seq 1 30); do
+		[ "$(dcp ps --status running --format '{{.Service}}' stalwart front roundcube | wc -l)" -eq 3 ] && break
+		sleep 2
+	done
+	say "Backup written: $file"
+	say "Size: $(du -h "$file" | cut -f1)"
+	say "This file holds the server's secrets. Copy it off the server and keep it private."
+}
+
+cmd_restore() {
+	local file="" typed
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			-*) stop "Unknown option: $1" ;;
+			*) [ -z "$file" ] || stop "Usage: $0 restore <backup file>"; file=$1 ;;
+		esac
+		shift
+	done
+	[ -n "$file" ] || stop "Usage: $0 restore <backup file>"
+	need_root restore "$file"
+	need_installed
+	take_lock
+	check_docker
+	need_front_image
+	[ -f "$file" ] || stop "No such file: $file"
+	file=$(readlink -f "$file")
+
+	# Read the whole file first: a cut-off copy must be refused before anything is stopped.
+	tar -tzf "$file" >/dev/null 2>&1 ||
+		stop "$file is damaged or cut short and cannot be read to the end. Nothing was changed."
+	require_root_owned_checkout
+	local names
+	names=$(tar -tzf "$file" | cut -d/ -f1 | sort -u | tr '\n' ' ')
+	[ "$names" = "front-data roundcube-data secrets.env stalwart-data stalwart-etc " ] ||
+		stop "$file is not a Means of Correspondence backup. Nothing was changed."
+	# secrets.env must be one plain file, not a link to another file.
+	[ "$(tar -tvzf "$file" secrets.env 2>/dev/null | cut -c1)" = "-" ] ||
+		stop "$file holds secrets.env as something other than a plain file. Nothing was changed."
+
+	local host old_host
+	host=$(sed -n 's/^MOC_HOSTNAME=//p' "$COMPOSE_ENV")
+	old_host=$(tar -xzOf "$file" secrets.env | sed -n "s/^MOC_HOSTNAME='\\(.*\\)'\$/\\1/p")
+	[ "$old_host" = "$host" ] ||
+		stop "This backup is for the hostname $old_host, and this server is $host. Install with the same hostname and run this again. Nothing was changed."
+
+	# Same idea as the install check, reversed: a server that already has
+	# people is only overwritten if the host types its hostname.
+	local current unchanged="Nothing was changed."
+	current=$(stalwart_counts || true)
+	if [ "${current%% *}" != "0" ]; then
+		if [ -z "$current" ]; then
+			say "This server may already hold mail: its mail server did not answer."
+		else
+			say "This server already holds mail: ${current%% *} people."
+		fi
+		say "Restoring replaces all of it with the contents of the backup."
+		if [ ! -t 0 ]; then
+			stop "Stopped. Nothing was changed. Run this from a terminal to confirm."
+		fi
+		read -r -p "To replace everything on this server, type its hostname ($host): " typed
+		[ "$typed" = "$host" ] || stop "That is not the hostname. Stopped. Nothing was changed."
+		say "Making a backup of what is on this server now."
+		KEEP_BACKUP=$file
+		cmd_backup
+		KEEP_BACKUP=""
+		unchanged="Nothing was changed except the new backup."
+	fi
+	check_restore_space "$file" "$unchanged"
+
+	local tmp
+	tmp=$(mktemp -d "$STATE_DIR/.restore.XXXXXX")
+	tar -xzf "$file" -C "$tmp" secrets.env
+	trap 'say "" >&2; say "The restore stopped partway. The services are stopped and the data on this server may be incomplete. Your backup file ($file) is unchanged. Run the restore again: sudo $0 restore $file" >&2; rm -rf "$tmp"' ERR
+	say "Stopping everything."
+	dc stop >/dev/null
+	say "Replacing the mail server's data."
+	volume_run rw -i -- -c '
+		set -e
+		for v in stalwart-data stalwart-etc front-data roundcube-data; do
+			find /v/$v -mindepth 1 -delete
+		done
+		cd /v && tar -xz stalwart-data stalwart-etc front-data roundcube-data
+	' <"$file"
+	install -m 600 -o root -g root "$tmp/secrets.env" "$SECRETS"
+	rm -rf "$tmp"
+	trap - ERR
+
+	say "Starting everything."
+	dc up -d --quiet-pull >/dev/null
+	dc restart caddy >/dev/null
+	local counts
+	counts=$(stalwart_counts || true)
+	if [ -n "$counts" ]; then
+		say "Restored. The mail server reports ${counts%% *} people and ${counts##* } domains."
+	else
+		say "Restored and started, but the mail server did not report its people and domains yet."
+		say "Check with: sudo $0 status"
+	fi
+}
+
+# Refuse a restore whose data will not fit. The data it replaces is removed
+# first, so its space counts as free.
+check_restore_space() {
+	local file=$1 unchanged=$2 need root free taken=0 v mp size
+	need=$(tar -tvzf "$file" | awk '{ s += $3 } END { printf "%d", s }')
+	root="$(docker info -f '{{.DockerRootDir}}')/volumes"
+	free=$(df -PB1 "$root" | awk 'NR == 2 { print $4 }')
+	for v in "${VOLUMES[@]}"; do
+		mp=$(docker volume inspect -f '{{.Mountpoint}}' "${PROJECT}_$v" 2>/dev/null) || continue
+		size=$(du -sB1 "$mp" 2>/dev/null | cut -f1 || true)
+		taken=$((taken + ${size:-0}))
+	done
+	if [ $((free + taken)) -lt "$need" ]; then
+		stop "This backup needs $(numfmt --to=iec "$need") for its data, and only $(numfmt --to=iec $((free + taken))) is free under $root (counting the data it replaces). Free some space and run this again. $unchanged"
+	fi
+}
+
+# Hooks are off: root must not run scripts that live in the checkout.
+git_repo() { git -c core.hooksPath=/dev/null -C "$REPO" "$@"; }
+
+# Root runs code from the checkout, so the checkout and every folder above it
+# must belong to root and not be writable by anyone else.
+require_root_owned_checkout() {
+	local dir=$REPO owner mode
+	while :; do
+		owner=$(stat -c %u "$dir")
+		mode=$(stat -c %a "$dir")
+		# A sticky folder above the checkout (like /tmp) does not let others rename or replace what root owns.
+		if [ "$dir" != "$REPO" ] && [ $((8#$mode & 8#1000)) -ne 0 ]; then
+			mode=$((8#$mode & 8#755))
+			mode=$(printf '%o' "$mode")
+		fi
+		if [ "$owner" != 0 ] || [ $((8#$mode & 8#022)) -ne 0 ]; then
+			stop "$dir is not owned by root, or other users can write to it. Root runs code from $REPO, so anyone who can write there could take over this server. Move the checkout to a folder only root can change, for example /opt/means-of-correspondence, and run this again. Nothing was changed."
+		fi
+		[ "$dir" = / ] && break
+		dir=$(dirname "$dir")
+	done
+	# Everything inside the checkout too, .git included (symlinks have no mode of their own).
+	local bad
+	bad=$(find "$REPO" -xdev \( ! -user root -o \( ! -type l -a -perm /022 \) \) -print -quit)
+	if [ -n "$bad" ]; then
+		stop "$bad is not owned by root, or other users can write to it. Root runs code from $REPO, so anyone who can change a file there could take over this server. Make everything in the checkout owned by root and writable only by root, for example by cloning it with sudo under /opt/means-of-correspondence, and run this again. Nothing was changed."
+	fi
+	# Extra access rules (ACLs) can grant write access without a mode bit.
+	# Without getfacl they cannot be listed here, so that check is skipped.
+	if command -v getfacl >/dev/null 2>&1 && [ -n "$(getfacl -R -s -p "$REPO" 2>/dev/null)" ]; then
+		stop "$REPO has extra access rules (ACLs) that can let other users write there. Remove them (setfacl -R -b $REPO) or clone the checkout again as root, and run this again. Nothing was changed."
+	fi
+}
+
+version_of() { git_repo describe --tags --always 2>/dev/null || echo unknown; }
+
+cmd_update() {
+	need_root update
+	need_installed
+	take_lock
+	check_docker
+	require_root_owned_checkout
+	git_repo rev-parse --git-dir >/dev/null 2>&1 || stop "$REPO is not a git checkout, so it cannot be updated here."
+	[ -z "$(git_repo status --porcelain --untracked-files=no)" ] ||
+		stop "The files in $REPO have local changes. Undo or commit them and run this again. Nothing was changed."
+	local old new
+	old=$(version_of)
+
+	say "Backing up first."
+	cmd_backup
+	local newest_backup
+	newest_backup=$(ls -1 "$BACKUP_DIR"/mocmail-*.tar.gz | sort | tail -n1)
+
+	STEP="update"
+	trap 'say "" >&2; say "The update stopped. Your backup is $newest_backup. To go back, check out $old in $REPO and run: sudo $0 restore $newest_backup" >&2' ERR
+	git_repo fetch --tags --quiet
+	# Releases only: vMAJOR.MINOR.PATCH, no pre-releases.
+	new=$(git_repo tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname |
+		grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+	if [ -z "$new" ]; then
+		trap - ERR
+		stop "There is no release to update to yet. Nothing was changed except the new backup."
+	fi
+	if [ "$new" = "$old" ]; then
+		trap - ERR
+		say "Already on the newest release ($old)."
+		return
+	fi
+	if [ "$(git_repo rev-parse HEAD)" = "$(git_repo rev-parse "$new^{commit}")" ]; then
+		trap - ERR
+		say "Already on the newest release ($old)."
+		return
+	fi
+	if ! git_repo merge-base --is-ancestor HEAD "$new"; then
+		trap - ERR
+		stop "This checkout ($old) is newer than the newest release ($new), so it is not moved back. Nothing was changed except the new backup."
+	fi
+	git_repo checkout --quiet "$new"
+	trap - ERR
+	# The new release's own script does the rest, so the steps match its files.
+	# It keeps this command's lock (file descriptor 9).
+	exec "$REPO/mocmail" update-continue "$old" "$new" "$newest_backup"
+}
+
+# Older installs have no webmail hostname yet: give them the default one.
+ensure_webmail_hostname() {
+	grep -q '^MOC_WEBMAIL_HOSTNAME=' "$COMPOSE_ENV" && return 0
+	local host webmail
+	host=$(sed -n 's/^MOC_HOSTNAME=//p' "$COMPOSE_ENV")
+	webmail="webmail.${host#*.}"
+	printf 'MOC_WEBMAIL_HOSTNAME=%s\n' "$webmail" >>"$COMPOSE_ENV"
+	say "Webmail now has its own hostname: $webmail."
+	say "Add a DNS A record for $webmail pointing at this server."
+}
+
+# The second half of update, run by the new release's script.
+cmd_update_continue() {
+	[ $# -eq 3 ] || stop "Run: sudo $0 update"
+	local old=$1 new=$2 newest_backup=$3
+	need_root update
+	take_lock inherited
+	need_installed
+	check_docker
+	require_root_owned_checkout
+	STEP="update"
+	trap 'say "" >&2; say "The update stopped. Your backup is $newest_backup. To go back, check out $old in $REPO and run: sudo $0 restore $newest_backup" >&2' ERR
+	ensure_webmail_hostname
+	install_root_copy
+	# The front image is built here, and the tools service uses it as it is.
+	dc build -q front
+	dc pull --quiet --ignore-buildable
+	dc up -d --quiet-pull
+	provision tools python -m moc_front.provision configure
+	dc restart stalwart
+	# Caddy has its admin interface off, so it only rereads its Caddyfile on restart.
+	dc restart caddy
+	trap - ERR
+	say "Updated from $old to $new."
+}
+
+# Write and start the systemd timer that runs mocmail backup daily at 03:30
+# server time. Safe to run again.
+ROOT_COPY=$STATE_DIR/bin/mocmail
+
+# The timer runs this copy, which only the root user can change. backup needs
+# no file from the checkout (it calls docker directly), so the copy is enough.
+install_root_copy() {
+	require_root_owned_checkout
+	install -d -m 755 -o root -g root "$STATE_DIR/bin" || return 1
+	install -m 755 -o root -g root "$REPO/mocmail" "$ROOT_COPY" || return 1
+}
+
+install_backup_timer() {
+	if ! command -v systemctl >/dev/null 2>&1 || [ ! -d "$UNIT_DIR" ]; then
+		say "systemd was not found, so the daily backup is not scheduled. Run '$ROOT_COPY backup' from cron instead."
+		return 0
+	fi
+	if ! install_root_copy; then
+		say "Could not copy mocmail to $ROOT_COPY, so the daily backup is not scheduled."
+		return 1
+	fi
+	if ! cat >"$UNIT_DIR/mocmail-backup.service" <<UNIT
+[Unit]
+Description=Means of Correspondence backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart="$ROOT_COPY" backup
+UNIT
+	then
+		say "Could not write $UNIT_DIR/mocmail-backup.service, so the daily backup is not scheduled."
+		return 1
+	fi
+	if ! cat >"$UNIT_DIR/mocmail-backup.timer" <<UNIT
+[Unit]
+Description=Daily Means of Correspondence backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+	then
+		say "Could not write $UNIT_DIR/mocmail-backup.timer, so the daily backup is not scheduled."
+		return 1
+	fi
+	if ! chmod 644 "$UNIT_DIR/mocmail-backup.service" "$UNIT_DIR/mocmail-backup.timer"; then
+		say "Could not set the permissions of the backup timer files in $UNIT_DIR."
+		return 1
+	fi
+	if ! systemctl daemon-reload; then
+		say "systemd did not reload its units (systemctl daemon-reload failed), so the daily backup is not scheduled."
+		return 1
+	fi
+	if ! systemctl enable --now mocmail-backup.timer >/dev/null 2>&1; then
+		say "systemd did not start mocmail-backup.timer. Check: systemctl status mocmail-backup.timer"
+		return 1
+	fi
+	say "Daily backup scheduled at 03:30 server time (mocmail-backup.timer)."
+}
+
+cmd_backup_timer() {
+	need_root backup-timer
+	require_root_owned_checkout
+	install_backup_timer || exit 1
+}
+
+# A host who lost the setup page's password gets a new one-time setup code.
+cmd_reset_host_password() {
+	[ $# -eq 0 ] || stop "Usage: $0 reset-host-password"
+	need_root reset-host-password
+	need_installed
+	take_lock
+	check_docker
+	require_root_owned_checkout
+	need_front_image
+	local host code
+	host=$(sed -n 's/^MOC_HOSTNAME=//p' "$COMPOSE_ENV")
+	if ! code=$(provision tools python -m moc_front.provision reset-host-password); then
+		stop "The host password was not reset. Check that the server is running: sudo $0 status"
+	fi
+	say "The host password is removed, and everyone signed in to the setup page is signed out."
+	say ""
+	say "Open https://$host/setup and enter this setup code:"
+	say ""
+	say "    $code"
+	say ""
+	say "It is shown only this once. Anyone who has it can claim the setup page."
+}
+
+usage() {
+	cat <<EOF
+Usage:
+  sudo $0 install [--yes] [--webmail <name>] <mail hostname>
+                                            set up a new mail server (webmail
+                                            defaults to webmail.<domain>)
+  sudo $0 status                            show services, certificates and settings
+  sudo $0 backup                            save a backup in $BACKUP_DIR (keeps the newest $BACKUP_KEEP)
+  sudo $0 restore <backup file>             put a backup onto this server
+  sudo $0 update                            back up, then move to the newest release
+  sudo $0 backup-timer                      schedule the daily backup (install does this too)
+  sudo $0 reset-host-password               remove the setup page's password and print a new setup code
+EOF
+}
+
+STEP=""
+if [ "$REPO" = "$STATE_DIR/bin" ] && [ "${1:-}" != backup ]; then
+	stop "This copy of mocmail only runs backup. Run the other commands from the checkout."
+fi
+case "${1:-}" in
+	install) shift; cmd_install "$@" ;;
+	status) shift; cmd_status "$@" ;;
+	backup) shift; cmd_backup "$@" ;;
+	restore) shift; cmd_restore "$@" ;;
+	update) shift; cmd_update "$@" ;;
+	update-continue) shift; cmd_update_continue "$@" ;;
+	backup-timer) shift; cmd_backup_timer "$@" ;;
+	reset-host-password) shift; cmd_reset_host_password "$@" ;;
+	-h | --help | help | "") usage ;;
+	*) usage >&2; exit 2 ;;
+esac

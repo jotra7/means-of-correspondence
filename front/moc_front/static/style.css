@@ -1,0 +1,11 @@
+body { font-family: system-ui, sans-serif; margin: 0; background: #faf8f5; color: #222; }
+main { max-width: 32rem; margin: 2rem auto; padding: 0 1rem; }
+label { display: block; margin: 1rem 0; }
+input { display: block; width: 100%; box-sizing: border-box; padding: .5rem; font-size: 1rem; margin-top: .25rem; }
+button { padding: .5rem 1rem; font-size: 1rem; }
+button.link { background: none; border: 0; color: #124; text-decoration: underline; cursor: pointer; padding: 0; }
+.error { color: #a00; }
+textarea, select { display: block; width: 100%; box-sizing: border-box; padding: .5rem; font-size: 1rem; margin-top: .25rem; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: .25rem .5rem .25rem 0; vertical-align: top; }
+form.inline { display: inline-block; margin: .25rem .5rem .25rem 0; }

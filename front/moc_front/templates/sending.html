@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Sending</h2>
+<p>Mail to outside addresses leaves through SMTP2GO.</p>
+{% for m in notices %}<p role="status">{{ m }}</p>{% endfor %}
+{% for m in errors %}<p class="error" role="alert">{{ m }}</p>{% endfor %}
+
+{% if configured and not replace %}
+<p>Saved.</p>
+{% if sent is not none %}<p>{{ sent }} of {{ plan }} emails today (SMTP2GO free plan)</p>{% endif %}
+{% if missing %}
+<p class="error">This API key is not allowed to use: {{ missing|join(", ") }}. In SMTP2GO, open the key and allow these.</p>
+{% endif %}
+<form method="get" action="/setup/sending" class="inline">
+<input type="hidden" name="replace" value="1">
+<button type="submit">Replace</button>
+</form>
+<h3>Emails per day on your plan</h3>
+<form method="post" action="/setup/sending/plan">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Emails per day
+<input name="plan" type="number" min="1" value="{{ plan }}" required></label>
+<button type="submit">Save</button>
+</form>
+{% else %}
+<form method="post" action="/setup/sending">
+<input type="hidden" name="token" value="{{ token }}">
+<label>SMTP user name
+<input name="smtp_user" type="text" autocomplete="off" autocapitalize="none" required></label>
+<p>In SMTP2GO: Sending, SMTP Users.</p>
+<label>SMTP password
+<input name="smtp_password" type="password" autocomplete="off" required></label>
+<p>In SMTP2GO: Sending, SMTP Users. Shown once when you create the user.</p>
+<label>API key
+<input name="api_key" type="password" autocomplete="off" required></label>
+<p>In SMTP2GO: Settings, API Keys. Allow the endpoints /domain/add, /domain/view, /domain/verify, /domain/remove, /email/search and /activity/search.</p>
+<button type="submit">Save</button>
+</form>
+{% endif %}
+<p><a href="/setup">Back to setup</a></p>
+{% endblock %}

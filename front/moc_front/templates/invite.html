@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+{% if expired %}
+<h2>Link expired</h2>
+<p class="error" role="alert">This link has expired or was already used. Ask the person who invited you for a new one.</p>
+{% elif failed %}
+<h2>Password not saved</h2>
+<p class="error" role="alert">{{ message }}</p>
+{% else %}
+<h2>Welcome, {{ person.name or person.address }}</h2>
+<p>Your address is <strong>{{ person.address }}</strong>. Choose a password for it.</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="/invite/{{ link }}">
+<input type="hidden" name="token" value="{{ token }}">
+<input type="hidden" name="username" value="{{ person.address }}" autocomplete="username">
+<label>Password (at least 12 characters)
+<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
+<label>Password again
+<input name="password2" type="password" autocomplete="new-password" minlength="12" required></label>
+<button type="submit">Set password</button>
+</form>
+{% endif %}
+{% endblock %}

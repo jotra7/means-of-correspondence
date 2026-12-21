@@ -1,0 +1,12 @@
+{
+ "event": "soft-bounced",
+ "smtp_response": "550 unroutable domain: example.invalid 'example.invalid' could not be found on the internet, please re-check the email address.",
+ "date": "2026-12-21T15:08:09Z",
+ "sender": "t8a@example.test",
+ "from": "t8a@example.test",
+ "recipient": "bounce-test@example.invalid",
+ "to": "bounce-test@example.invalid",
+ "subject": "MoC bounce proof 1",
+ "email_id": "EMAIL_ID",
+ "username": "SMTP_USER"
+}

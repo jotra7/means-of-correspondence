@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>{{ person.name or person.address }}</h2>
+{% for m in flash %}<p role="status">{{ m }}</p>{% endfor %}
+{% for m in notices %}<p role="status">{{ m }}</p>{% endfor %}
+{% for m in errors %}<p class="error" role="alert">{{ m }}</p>{% endfor %}
+
+{% if link %}
+<h3>Invite link</h3>
+<p>Send this link to {{ person.name or person.address }}. It works once, for 7 days. It is shown only now; you can make a new one later.</p>
+<p><code id="invite-link">{{ link }}</code></p>
+<button type="button" onclick="navigator.clipboard.writeText(document.getElementById('invite-link').textContent).then(function(){this.textContent='Copied'}.bind(this))">Copy</button>
+{% endif %}
+
+<p>Address: {{ person.address }}</p>
+<p>State: {{ state }}</p>
+
+{% if state == "disabled" %}
+<form method="post" action="/setup/people/{{ person.id }}/enable" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit">Enable</button>
+</form>
+{% else %}
+<form method="post" action="/setup/people/{{ person.id }}/link" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit">New link</button>
+</form>
+<p>Use a new link when they forget their password. Older links stop working.</p>
+<form method="post" action="/setup/people/{{ person.id }}/disable" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit">Disable</button>
+</form>
+{% endif %}
+
+<h3>Extra addresses</h3>
+<form method="post" action="/setup/people/{{ person.id }}/addresses">
+<input type="hidden" name="token" value="{{ token }}">
+<label>One per line
+<textarea name="extras" rows="3" autocomplete="off" autocapitalize="none">{{ extras_value }}</textarea></label>
+<button type="submit">Save addresses</button>
+</form>
+
+<h3>Daily sending limit</h3>
+<form method="post" action="/setup/people/{{ person.id }}/limit">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Emails per day (leave empty for the default, {{ default_limit }})
+<input name="limit" type="number" min="1" max="100000" value="{{ own_limit or '' }}"></label>
+<button type="submit">Save</button>
+</form>
+
+<h3>Delete</h3>
+<p>This deletes the mailbox and every message in it.</p>
+<form method="post" action="/setup/people/{{ person.id }}/delete">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Type {{ person.address }} to confirm
+<input name="confirm" type="text" autocomplete="off" autocapitalize="none" required></label>
+<button type="submit">Delete</button>
+</form>
+<p><a href="/setup/people">Back to people</a></p>
+{% endblock %}

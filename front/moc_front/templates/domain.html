@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>{{ domain_name }}</h2>
+{% for m in flash %}<p role="status">{{ m }}</p>{% endfor %}
+{% for m in notices %}<p role="status">{{ m }}</p>{% endfor %}
+{% for m in errors %}<p class="error" role="alert">{{ m }}</p>{% endfor %}
+
+{% for name in ipv6 %}
+<p class="error" role="alert">{{ name }} has an IPv6 (AAAA) record. This server cannot tell IPv6 visitors apart, so one person's wrong passwords would block sign-in for everyone who comes over IPv6. Remove the AAAA record and keep only the A record.</p>
+{% endfor %}
+{% if postmaster_missing %}
+<p class="error" role="alert">The address postmaster@{{ domain_name }} is missing.</p>
+{% endif %}
+{% if not sender_ok or postmaster_missing %}
+<form method="post" action="/setup/domains/{{ domain_name }}/retry" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit">Retry</button>
+</form>
+{% endif %}
+
+<p>Add these records at the company that runs the DNS for {{ domain_name }}.</p>
+<table>
+<thead><tr><th>Type</th><th>Name</th><th>Value</th><th>Status</th></tr></thead>
+<tbody>
+{% for c in rows %}
+<tr>
+<td>{{ c.expected.type }}</td>
+<td><code>{{ c.expected.name }}</code></td>
+<td><code>{{ c.expected.value }}</code><br>{{ c.expected.purpose }} {% if c.expected.required %}Required.{% else %}Recommended.{% endif %}</td>
+<td>{% if c.found %}Found{% else %}Missing{% if c.expected.required and c.seen %}. Found instead: <code>{{ c.seen|join(", ") }}</code>{% endif %}{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+<form method="post" action="/setup/domains/{{ domain_name }}/check" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit">Check again</button>
+</form>
+
+{% if ready %}
+<h3>Ready</h3>
+<p>Mail can arrive and leave for {{ domain_name }}.</p>
+{% else %}
+<p>Not ready yet. A domain is ready when its MX record is found and SMTP2GO has verified it.</p>
+{% endif %}
+
+{% if mx_found %}
+<h3>Test that mail arrives</h3>
+{% if test %}
+<p>Send a message from any other account to <code>postmaster@{{ domain_name }}</code> with this code in the subject: <strong>{{ test.code }}</strong></p>
+{% if test.error %}
+<p class="error">{{ test.error }}</p>
+{% elif test.arrived %}
+<p role="status">Arrived at {{ test.arrived }}{% if test.folder != "INBOX" %} (in {{ test.folder }}){% endif %}.</p>
+{% else %}
+<p>Not arrived yet. Check that port 25 is open to the internet on this server and its provider.</p>
+{% endif %}
+<p>Press Check again above to look again.</p>
+{% else %}
+<form method="post" action="/setup/domains/{{ domain_name }}/test">
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit">Start the test</button>
+</form>
+{% endif %}
+{% endif %}
+
+{% if not is_default %}
+<h3>Remove this domain</h3>
+<form method="post" action="/setup/domains/{{ domain_name }}/remove">
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit">Remove domain</button>
+</form>
+{% endif %}
+<p><a href="/setup/domains">Back to domains</a></p>
+{% endblock %}
