@@ -183,8 +183,6 @@ There is no central Means of Correspondence server. There is no account with us.
 
 ## Known shortcomings of the present arrangement
 
-A manifesto that conceals its limitations is just advertising.
-
 ### You still have to administer a server
 
 Someone needs to install updates, monitor storage and make sure backups work.
