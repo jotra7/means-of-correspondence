@@ -1,0 +1,22 @@
+# Added to compose.yaml by mocmail when the install was made with
+# --behind-proxy (MOC_MODE=behind-proxy in /opt/mocmail/compose.env).
+#
+# The server's own web server keeps ports 80 and 443. It answers HTTPS for the
+# mail and webmail hostnames and passes both to Caddy on 127.0.0.1:8480.
+
+services:
+  stalwart:
+    # Every IPv4 address, also on hosts where Docker publishes ports on
+    # 127.0.0.1 unless told otherwise. No IPv6: Docker would pass every IPv6
+    # connection on from one inside address.
+    ports: !override
+      - "0.0.0.0:25:25"
+      - "0.0.0.0:465:465"
+      - "0.0.0.0:993:993"
+
+  caddy:
+    ports: !override
+      - "127.0.0.1:8480:8480"
+    volumes: !override
+      - ./caddy/Caddyfile.behind-proxy:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data

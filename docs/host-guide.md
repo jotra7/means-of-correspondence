@@ -8,6 +8,34 @@ cd /opt/means-of-correspondence
 
 The setup page is at `https://<mail hostname>/setup`, for example `https://mail.example.com/setup`. Webmail is at its own hostname, `https://webmail.example.com/` unless you chose another name at install.
 
+## Behind an existing web server
+
+Use this when the server already runs a web server on ports 80 and 443, for example Caddy for other sites. Install with `--behind-proxy`:
+
+```
+sudo ./mocmail install --behind-proxy mail.example.com
+```
+
+The mail server still uses ports 25, 465 and 993 itself. The web pages listen only on `127.0.0.1:8480`, plain HTTP. Your web server answers HTTPS for the mail hostname and the webmail hostname and passes both to that port. The install does not change your web server's settings. It prints the site blocks to add and waits up to 30 minutes for them. For Caddy, add these to its Caddyfile and reload it with `sudo systemctl reload caddy`:
+
+```
+mail.example.com {
+	reverse_proxy 127.0.0.1:8480
+}
+
+webmail.example.com {
+	reverse_proxy 127.0.0.1:8480
+}
+```
+
+Your web server must keep doing these things:
+
+- Pass the `Host` header on as it came. Caddy does this by default.
+- Set `X-Forwarded-For` to the visitor's address and replace any value the visitor sent. Caddy does this by default. The sign-in limits count wrong passwords per visitor from this header. Do not add `trusted_proxies` for these sites unless another proxy really sits in front of your web server.
+- Pass plain HTTP requests for `/.well-known/acme-challenge/` on the mail hostname on too. The mail server gets its own certificate for ports 465 and 993 this way. Caddy's redirect to HTTPS is fine.
+
+If the install stopped waiting before you added the blocks, add them and run `sudo ./mocmail certificate`. `mocmail status` then also checks the local port and the public HTTPS address of both hostnames. Backups, restore and update keep this mode.
+
 ## What the server keeps
 
 All mail, calendars, contacts, addresses, passwords and settings live in four Docker volumes on the server. The server's own secrets live in `/opt/mocmail/secrets.env`. A backup holds all of these in one file.

@@ -81,6 +81,8 @@ sudo ./mocmail install mail.yourfamily.com
 
 The installer checks the ports, the DNS records and the firewall, starts the services, gets certificates and schedules the nightly backup. To give webmail a different hostname, add `--webmail <name>` before the mail hostname.
 
+If the server already runs a web server on ports 80 and 443, install with `--behind-proxy` instead. The [host guide](docs/host-guide.md#behind-an-existing-web-server) explains it.
+
 At the end it prints a one-time setup code. Open `https://mail.yourfamily.com/setup`, enter the code and choose a host password.
 
 ### 4. Establish diplomatic relations

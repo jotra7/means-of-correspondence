@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # mocmail: install and look after a Means of Correspondence server.
 #
-#   sudo ./mocmail install [--yes] [--webmail <webmail hostname>] <mail hostname>
+#   sudo ./mocmail install [--yes] [--behind-proxy] [--webmail <webmail hostname>] <mail hostname>
 #   sudo ./mocmail status
-#   sudo ./mocmail backup | restore <file> | update | backup-timer
+#   sudo ./mocmail backup | restore <file> | update | backup-timer | certificate
 #   sudo ./mocmail reset-host-password
 #
 # Secrets live in /opt/mocmail/secrets.env (root only). This script never
@@ -18,13 +18,32 @@ COMPOSE_ENV="$STATE_DIR/compose.env"
 PROJECT=mocmail
 PORTS=(25 80 443 465 993)
 MOC_SUBNET=10.213.71.0/24
+# Behind an existing web server (install --behind-proxy): that web server keeps
+# ports 80 and 443 and passes both hostnames to Caddy on this local port.
+PROXY_PORT=8480
+PROXY_PORTS=(25 465 993 "$PROXY_PORT")
 DOCKER_URL=https://docs.docker.com/engine/install/
 
 say() { printf '%s\n' "$*"; }
 stop() { printf '%s\n' "$*" >&2; exit 1; }
 
+# True when the install was made with --behind-proxy (recorded in compose.env).
+behind_proxy() {
+	[ -e "$COMPOSE_ENV" ] && grep -qx 'MOC_MODE=behind-proxy' "$COMPOSE_ENV"
+}
+
+# The compose files, as arguments for docker compose.
+compose_files() {
+	printf '%s\n' -f "$REPO/compose.yaml"
+	if behind_proxy; then
+		printf '%s\n' -f "$REPO/compose.behind-proxy.yaml"
+	fi
+}
+
 dc() {
-	docker compose -p "$PROJECT" --env-file "$COMPOSE_ENV" -f "$REPO/compose.yaml" "$@"
+	local files
+	mapfile -t files < <(compose_files)
+	docker compose -p "$PROJECT" --env-file "$COMPOSE_ENV" "${files[@]}" "$@"
 }
 
 # Run a provision command in a one-off container from the front's image
@@ -118,7 +137,7 @@ check_no_existing_server() {
 
 check_ports_free() {
 	local used=() port
-	for port in "${PORTS[@]}"; do
+	for port in "$@"; do
 		if ss -ltnH | awk '{print $4}' | grep -Eq "[:.]${port}\$"; then
 			used+=("$port")
 		fi
@@ -166,27 +185,28 @@ warn_ipv6() {
 	return 0
 }
 
+# Usage: check_firewall <ports, comma-separated> <the same, as words>
 check_firewall() {
-	local found=0
+	local list=$1 words=$2 found=0
 	if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
 		found=1
 		say "The ufw firewall is on. Open the mail ports with:"
-		say "  sudo ufw allow 25,80,443,465,993/tcp"
+		say "  sudo ufw allow $list/tcp"
 	fi
 	if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
 		found=1
 		say "The firewalld firewall is on. Open the mail ports with:"
-		say "  sudo firewall-cmd --permanent --add-port={25,80,443,465,993}/tcp"
+		say "  sudo firewall-cmd --permanent --add-port={$list}/tcp"
 		say "  sudo firewall-cmd --reload"
 	fi
 	if command -v nft >/dev/null 2>&1 &&
 		nft list ruleset 2>/dev/null | grep -Eq 'hook (input|forward) .*policy drop'; then
 		found=1
 		say "This server has nftables rules that drop incoming or forwarded traffic by default."
-		say "Make sure they let TCP ports 25, 80, 443, 465 and 993 reach Docker's published ports."
+		say "Make sure they let TCP ports $words reach Docker's published ports."
 	fi
 	if [ "$found" -eq 1 ]; then
-		say "These ports must be open from the internet: 25, 80, 443, 465 and 993 (TCP)."
+		say "These ports must be open from the internet: $words (TCP)."
 		say "This install does not change the firewall."
 		ask_to_continue
 	fi
@@ -211,12 +231,13 @@ check_subnet_free() {
 # ---- install steps -----------------------------------------------------------
 
 write_files() {
-	local host=$1 domain=$2 webmail=$3
+	local host=$1 domain=$2 webmail=$3 proxy=$4
 	umask 077
 	mkdir -p "$STATE_DIR"
 	chmod 700 "$STATE_DIR"
 	printf 'MOC_HOSTNAME=%s\nMOC_WEBMAIL_HOSTNAME=%s\nMOC_DEFAULT_DOMAIN=%s\n' \
 		"$host" "$webmail" "$domain" >"$COMPOSE_ENV"
+	[ "$proxy" -eq 0 ] || printf 'MOC_MODE=behind-proxy\n' >>"$COMPOSE_ENV"
 	{
 		printf "MOC_HOSTNAME='%s'\n" "$host"
 		printf "MOC_DEFAULT_DOMAIN='%s'\n" "$domain"
@@ -254,18 +275,20 @@ wait_for_roundcube() {
 	return 1
 }
 
-# True once Caddy answers port 80 for the challenge path with Stalwart's own
-# reply (404 for an unknown token), not its redirect to HTTPS.
+# True once Caddy answers its plain HTTP port (80, or 8480 behind a web server)
+# for the challenge path with Stalwart's own reply (404 for an unknown token),
+# not its redirect to HTTPS.
 wait_for_challenge_route() {
-	local host=$1 deadline=$((SECONDS + 120))
+	local host=$1 port=80 deadline=$((SECONDS + 120))
+	behind_proxy && port=$PROXY_PORT
 	while [ "$SECONDS" -lt "$deadline" ]; do
 		if dc exec -T front python -c '
 import http.client, sys
-c = http.client.HTTPConnection("caddy", 80, timeout=5)
+c = http.client.HTTPConnection("caddy", int(sys.argv[2]), timeout=5)
 c.request("GET", "/.well-known/acme-challenge/mocmail-check", headers={"Host": sys.argv[1]})
 r = c.getresponse()
 sys.exit(0 if r.status == 404 and "problem+json" in (r.getheader("Content-Type") or "") else 1)
-' "$host" >/dev/null 2>&1; then
+' "$host" "$port" >/dev/null 2>&1; then
 			return 0
 		fi
 		sleep 3
@@ -273,6 +296,59 @@ sys.exit(0 if r.status == 404 and "problem+json" in (r.getheader("Content-Type")
 	return 1
 }
 
+# Behind a web server: true when that web server passes the challenge path for
+# the mail hostname on to Stalwart. Asks it on this machine as the certificate
+# authority would from outside: port 80, then its redirect to HTTPS (which
+# needs the web server's own valid certificate for the hostname).
+host_proxy_passes_challenge() {
+	local host=$1 out
+	out=$(curl -sS -L --max-redirs 3 --max-time 10 -o /dev/null -w '%{http_code} %{content_type}' \
+		--resolve "$host:80:127.0.0.1" --resolve "$host:443:127.0.0.1" \
+		"http://$host/.well-known/acme-challenge/mocmail-check" 2>/dev/null) || return 1
+	[[ "$out" == "404 "*problem+json* ]]
+}
+
+# The site blocks to add to the server's own Caddy.
+print_proxy_blocks() {
+	local host=$1 webmail=$2 name
+	for name in "$host" "$webmail"; do
+		say ""
+		say "$name {"
+		say "	reverse_proxy 127.0.0.1:$PROXY_PORT"
+		say "}"
+	done
+	say ""
+}
+
+explain_proxy_setup() {
+	local host=$1 webmail=$2
+	say ""
+	say "Your web server must now answer HTTPS for $host and $webmail"
+	say "and pass both to 127.0.0.1:$PROXY_PORT. For Caddy, add these site blocks to its"
+	say "Caddyfile (often /etc/caddy/Caddyfile) and reload it (sudo systemctl reload caddy):"
+	print_proxy_blocks "$host" "$webmail"
+	say "Keep Caddy's defaults for these sites: it passes the Host header on as it"
+	say "came and sets X-Forwarded-For to the visitor's address, replacing any value"
+	say "the visitor sent. The sign-in limits count wrong passwords per visitor from"
+	say "that header. Do not add trusted_proxies for them unless another proxy really"
+	say "sits in front of your web server."
+	say "Another web server must do the same: HTTPS for both names, the Host header"
+	say "unchanged, X-Forwarded-For set to the visitor's address only, and plain HTTP"
+	say "requests for /.well-known/acme-challenge/ on $host passed on too (a"
+	say "redirect to HTTPS is fine)."
+}
+
+# Behind a web server: wait for the host to add the site blocks above.
+wait_for_host_proxy() {
+	local host=$1 deadline=$((SECONDS + 1800))
+	while [ "$SECONDS" -lt "$deadline" ]; do
+		host_proxy_passes_challenge "$host" && return 0
+		sleep 10
+	done
+	return 1
+}
+
+# Port 443 is this install's Caddy, or the server's own web server behind which it runs.
 cert_ok() {
 	local host=$1 port=$2
 	openssl s_client -connect "127.0.0.1:$port" -servername "$host" \
@@ -293,6 +369,9 @@ wait_for_certificates() {
 	[ "$mail_ok" -eq 1 ] || say "Warning: no valid certificate on port 993 (mail apps) yet."
 	[ "$web_ok" -eq 1 ] || say "Warning: no valid certificate on port 443 (web pages) yet."
 	[ "$webmail_ok" -eq 1 ] || say "Warning: no valid certificate for $webmail (webmail) yet."
+	if behind_proxy; then
+		say "Port 443 is your web server: check that it has the site blocks above."
+	fi
 	say "Check that ports 80 and 443 are reachable from the internet and that"
 	say "$host and $webmail have DNS records pointing at this server. Certificates"
 	say "are retried on their own; check later with: sudo $0 status"
@@ -304,16 +383,17 @@ install_failed() {
 	say "The install stopped before it finished (step: $STEP)." >&2
 	say "No mail has been received yet. To start again from nothing, remove the" >&2
 	say "half-made server and run the install again:" >&2
-	say "  sudo docker compose -p $PROJECT --env-file $COMPOSE_ENV -f $REPO/compose.yaml down -v" >&2
+	say "  sudo docker compose -p $PROJECT --env-file $COMPOSE_ENV $(compose_files | tr '\n' ' ')down -v" >&2
 	say "  sudo rm -r $STATE_DIR" >&2
 }
 
 cmd_install() {
-	local host="" webmail=""
-	local usage="Usage: $0 install [--yes] [--webmail <webmail hostname>] <mail hostname>"
+	local host="" webmail="" proxy=0
+	local usage="Usage: $0 install [--yes] [--behind-proxy] [--webmail <webmail hostname>] <mail hostname>"
 	while [ $# -gt 0 ]; do
 		case "$1" in
 			--yes | -y) YES=1 ;;
+			--behind-proxy) proxy=1 ;;
 			--webmail)
 				[ $# -ge 2 ] || stop "$usage"
 				webmail=$2
@@ -342,18 +422,29 @@ cmd_install() {
 	require_root_owned_checkout
 	check_docker
 	check_no_existing_server
-	check_ports_free
+	if [ "$proxy" -eq 1 ]; then
+		command -v curl >/dev/null 2>&1 ||
+			stop "--behind-proxy needs curl to check your web server. Install curl and run this again."
+		check_ports_free "${PROXY_PORTS[@]}"
+	else
+		check_ports_free "${PORTS[@]}"
+	fi
 	check_hostname_points_here "$host"
 	check_hostname_points_here "$webmail"
 	local v6=0
 	warn_ipv6 "$host" && v6=1
 	warn_ipv6 "$webmail" && v6=1
 	[ "$v6" -eq 0 ] || ask_to_continue
-	check_firewall
+	if [ "$proxy" -eq 1 ]; then
+		check_firewall "25,465,993" "25, 465 and 993"
+	else
+		check_firewall "25,80,443,465,993" "25, 80, 443, 465 and 993"
+	fi
 	check_subnet_free
 
 	say "Installing Means of Correspondence for $host (addresses @$domain, webmail at $webmail)."
-	write_files "$host" "$domain" "$webmail"
+	[ "$proxy" -eq 0 ] || say "Web pages go through this server's own web server, to 127.0.0.1:$PROXY_PORT."
+	write_files "$host" "$domain" "$webmail" "$proxy"
 
 	STEP="start"
 	trap install_failed ERR
@@ -390,14 +481,29 @@ cmd_install() {
 	fi
 	STEP="certificate request"
 	say "Waiting for the web server to pass certificate checks to the mail server..."
+	local route=0
 	if wait_for_challenge_route "$host"; then
-		trap install_failed ERR
-		provision tools python -m moc_front.provision certificate
-		trap - ERR
+		route=1
+		if behind_proxy; then
+			explain_proxy_setup "$host" "$webmail"
+			say "Waiting up to 30 minutes for your web server to pass $host on..."
+			if ! wait_for_host_proxy "$host"; then
+				route=0
+				warn=1
+				say "Warning: your web server did not pass $host on to 127.0.0.1:$PROXY_PORT"
+				say "within 30 minutes, so no mail certificate was requested. Add the site blocks"
+				say "above, then run: sudo $0 certificate"
+			fi
+		fi
 	else
 		warn=1
 		say "Warning: the web server did not pass /.well-known/acme-challenge/ to the mail server"
 		say "within 2 minutes, so no mail certificate was requested. Check: sudo docker compose -p $PROJECT logs caddy"
+	fi
+	if [ "$route" -eq 1 ]; then
+		trap install_failed ERR
+		provision tools python -m moc_front.provision certificate
+		trap - ERR
 	fi
 	say "Waiting for certificates (up to 5 minutes)..."
 	wait_for_certificates "$host" "$webmail" || warn=1
@@ -457,6 +563,29 @@ dns_report() {
 	warn_ipv6 "$host" | sed 's/^/  /' || true
 }
 
+# Behind a web server: one status line each for the local port and the public
+# HTTPS address of a hostname. A working page answers 200.
+proxy_report() {
+	local host=$1 path=$2 local_code public_code
+	if ! command -v curl >/dev/null 2>&1; then
+		say "  $host: cannot check, curl is not installed"
+		return
+	fi
+	local_code=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' -H "Host: $host" \
+		"http://127.0.0.1:$PROXY_PORT$path" 2>/dev/null || true)
+	public_code=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "https://$host$path" 2>/dev/null || true)
+	if [ "$local_code" = 200 ]; then
+		say "  $host local port $PROXY_PORT: answers"
+	else
+		say "  $host local port $PROXY_PORT: NO ANSWER (got ${local_code:-nothing}). Check: sudo docker compose -p $PROJECT logs caddy"
+	fi
+	if [ "$public_code" = 200 ]; then
+		say "  https://$host$path: answers"
+	else
+		say "  https://$host$path: NO ANSWER (got ${public_code:-nothing}). Check your web server's site block for $host."
+	fi
+}
+
 cmd_status() {
 	need_root status
 	[ -e "$SECRETS" ] && [ -e "$COMPOSE_ENV" ] || stop "No mail server is installed here."
@@ -466,6 +595,7 @@ cmd_status() {
 	webmail=$(sed -n 's/^MOC_WEBMAIL_HOSTNAME=//p' "$COMPOSE_ENV")
 	say "Mail server: $host"
 	say "Webmail: ${webmail:-not set (run: sudo $0 update)}"
+	behind_proxy && say "Web pages: behind this server's own web server, which passes them to 127.0.0.1:$PROXY_PORT"
 	say ""
 	say "DNS:"
 	dns_report "$host"
@@ -478,6 +608,12 @@ cmd_status() {
 	cert_expiry "$host" 993
 	cert_expiry "$host" 443
 	[ -z "$webmail" ] || cert_expiry "$webmail" 443
+	if behind_proxy; then
+		say ""
+		say "Web pages:"
+		proxy_report "$host" /setup
+		proxy_report "$webmail" /
+	fi
 	say ""
 	say "Settings in $SECRETS (names only):"
 	sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/  \1/p' "$SECRETS"
@@ -916,18 +1052,45 @@ cmd_reset_host_password() {
 	say "It is shown only this once. Anyone who has it can claim the setup page."
 }
 
+# Ask for the mail certificate again after an install that could not (its web
+# server did not pass the challenge path on in time).
+cmd_certificate() {
+	[ $# -eq 0 ] || stop "Usage: $0 certificate"
+	need_root certificate
+	need_installed
+	take_lock
+	check_docker
+	require_root_owned_checkout
+	need_front_image
+	local host
+	host=$(sed -n 's/^MOC_HOSTNAME=//p' "$COMPOSE_ENV")
+	wait_for_challenge_route "$host" ||
+		stop "Caddy does not pass /.well-known/acme-challenge/ to the mail server. Check: sudo docker compose -p $PROJECT logs caddy"
+	if behind_proxy && ! host_proxy_passes_challenge "$host"; then
+		local webmail
+		webmail=$(sed -n 's/^MOC_WEBMAIL_HOSTNAME=//p' "$COMPOSE_ENV")
+		explain_proxy_setup "$host" "$webmail"
+		stop "Your web server does not pass $host on to 127.0.0.1:$PROXY_PORT yet. Nothing was changed."
+	fi
+	provision tools python -m moc_front.provision certificate
+	say "Check the certificates in a few minutes with: sudo $0 status"
+}
+
 usage() {
 	cat <<EOF
 Usage:
-  sudo $0 install [--yes] [--webmail <name>] <mail hostname>
+  sudo $0 install [--yes] [--behind-proxy] [--webmail <name>] <mail hostname>
                                             set up a new mail server (webmail
-                                            defaults to webmail.<domain>)
+                                            defaults to webmail.<domain>;
+                                            --behind-proxy: this server's own
+                                            web server keeps ports 80 and 443)
   sudo $0 status                            show services, certificates and settings
   sudo $0 backup                            save a backup in $BACKUP_DIR (keeps the newest $BACKUP_KEEP)
   sudo $0 restore <backup file>             put a backup onto this server
   sudo $0 update                            back up, then move to the newest release
   sudo $0 backup-timer                      schedule the daily backup (install does this too)
   sudo $0 reset-host-password               remove the setup page's password and print a new setup code
+  sudo $0 certificate                       ask for the mail certificate again
 EOF
 }
 
@@ -944,6 +1107,7 @@ case "${1:-}" in
 	update-continue) shift; cmd_update_continue "$@" ;;
 	backup-timer) shift; cmd_backup_timer "$@" ;;
 	reset-host-password) shift; cmd_reset_host_password "$@" ;;
+	certificate) shift; cmd_certificate "$@" ;;
 	-h | --help | help | "") usage ;;
 	*) usage >&2; exit 2 ;;
 esac

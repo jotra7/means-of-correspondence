@@ -1,0 +1,73 @@
+# Used instead of Caddyfile when mocmail installed with --behind-proxy.
+# Keep the routes in step with Caddyfile.
+#
+# The server's own web server holds ports 80 and 443, answers HTTPS for both
+# hostnames and passes every request to this Caddy on 127.0.0.1:8480, plain
+# HTTP. This Caddy gets no certificates. Stalwart still gets its own for the
+# mail ports: the challenge path reaches it through both web servers.
+
+{
+	# Caddy's own admin API stays inside the container.
+	admin off
+	auto_https off
+
+	servers {
+		# Only the server's own web server reaches port 8480. Docker passes its
+		# connections on from the moc network's gateway, 10.213.71.1, so only that
+		# address may say who the visitor is (X-Forwarded-For). That web server
+		# sets the header itself and replaces any value the visitor sent.
+		# Right to left: a value a visitor adds on the left is never used.
+		trusted_proxies static 10.213.71.1/32
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
+}
+
+# Mail hostname
+http://{$MOC_HOSTNAME}:8480 {
+	handle /.well-known/acme-challenge/* {
+		reverse_proxy stalwart:8080 {
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+
+	@dav path /dav/* /.well-known/caldav /.well-known/carddav
+	handle @dav {
+		reverse_proxy stalwart:8080 {
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+
+	# Webmail moved to its own hostname. Old links and bookmarks follow.
+	handle /webmail {
+		redir https://{$MOC_WEBMAIL_HOSTNAME}/ 308
+	}
+	handle_path /webmail/* {
+		redir https://{$MOC_WEBMAIL_HOSTNAME}{uri} 308
+	}
+
+	# Internal routes are for webmail's own calls to the front, never for outside.
+	@internal path /internal /internal/*
+	handle @internal {
+		respond "Not found." 404
+	}
+
+	handle {
+		header X-Frame-Options DENY
+		header Content-Security-Policy "frame-ancestors 'none'"
+		reverse_proxy front:8000 {
+			# For a trusted request Caddy would add the web server's address
+			# after the visitor's. Every service here gets the visitor's only.
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+}
+
+# Webmail hostname
+http://{$MOC_WEBMAIL_HOSTNAME}:8480 {
+	reverse_proxy roundcube:80 {
+		header_up X-Forwarded-For {client_ip}
+		# Roundcube falls back to X-Real-IP. Never pass one from the client.
+		header_up -X-Real-IP
+	}
+}
