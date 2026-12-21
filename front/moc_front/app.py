@@ -1283,6 +1283,22 @@ def webmail_login_check(request: Request, client: str = Form("")):
     return Response(status_code=204)
 
 
+@app.post("/internal/webmail-name")
+def webmail_name(request: Request, address: str = Form("")):
+    """Called by webmail when it creates a person's first sending identity,
+    after their password was accepted. Answers the display name the host gave
+    that person on the setup page, as plain text, so their mail does not go
+    out with an address and no name. Empty when there is none. Only webmail's
+    fixed address may call this.
+    """
+    if not request.client or request.client.host != WEBMAIL_ADDRESS:
+        raise HTTPException(status_code=404, detail="Not found.")
+    person = get_stalwart().find_by_address(address)
+    if not person or is_hidden(person):
+        return PlainTextResponse("")
+    return PlainTextResponse(person.display_name.strip()[:200])
+
+
 @app.get("/me", response_class=HTMLResponse)
 def me(request: Request):
     person = signed_in_person(request, get_stalwart())

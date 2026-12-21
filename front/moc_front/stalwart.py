@@ -50,6 +50,8 @@ class Person:
     has_password: bool = False
     used_bytes: int = 0
     role: str = "User"
+    # The name the host typed, without the account-name fallback in `name`.
+    display_name: str = ""
 
 
 def is_hidden(person: Person) -> bool:
@@ -184,6 +186,7 @@ class Stalwart:
             has_password=bool(row.get("credentials")),
             used_bytes=int(row.get("usedDiskQuota") or 0),
             role=(row.get("roles") or {}).get("@type") or "User",
+            display_name=row.get("description") or "",
         )
 
     def people(self) -> list[Person]:

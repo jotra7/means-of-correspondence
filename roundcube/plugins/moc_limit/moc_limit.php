@@ -16,9 +16,46 @@ class moc_limit extends rcube_plugin
     private const MESSAGE_LIMITED = 'Too many sign-in attempts. Try again in a few minutes.';
     private const MESSAGE_UNAVAILABLE = 'Sign-in is unavailable right now. Try again in a few minutes.';
 
+    private const NAME_URL = 'http://10.213.71.3:8000/internal/webmail-name';
+
     public function init()
     {
         $this->add_hook('authenticate', [$this, 'authenticate']);
+        $this->add_hook('user_create', [$this, 'user_create']);
+    }
+
+    /**
+     * On a person's first webmail sign-in, gives their first sending identity
+     * the name the host typed on the setup page. Without it, their mail goes
+     * out with only an address. Any failure leaves the name empty and lets the
+     * sign-in go on.
+     */
+    public function user_create($args)
+    {
+        if (!empty($args['user_name']) || empty($args['user_email'])) {
+            return $args;
+        }
+
+        $context = stream_context_create([
+            'http' => [
+                'method' => 'POST',
+                'header' => "Content-Type: application/x-www-form-urlencoded\r\n",
+                'content' => http_build_query(['address' => $args['user_email']]),
+                'timeout' => 3,
+                'ignore_errors' => true,
+            ],
+        ]);
+
+        $body = @file_get_contents(self::NAME_URL, false, $context);
+        if ($body !== false && !empty($http_response_header[0])
+            && preg_match('#^HTTP/\S+\s+200\b#', $http_response_header[0])) {
+            $name = trim(preg_replace('/[\x00-\x1F\x7F]/u', '', $body));
+            if ($name !== '') {
+                $args['user_name'] = $name;
+            }
+        }
+
+        return $args;
     }
 
     public function authenticate($args)
