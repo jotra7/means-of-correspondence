@@ -309,13 +309,15 @@ sys.exit(0 if r.status == 404 and "problem+json" in (r.getheader("Content-Type")
 # Behind a web server: true when that web server passes the challenge path for
 # the mail hostname on to Stalwart. Asks it on this machine as the certificate
 # authority would from outside: port 80, then its redirect to HTTPS (which
-# needs the web server's own valid certificate for the hostname).
+# needs the web server's own valid certificate for the hostname). Stalwart
+# answers in problem+json: 404 for an unknown token, or 400 because the
+# visitor address is this machine's own (127.0.0.1).
 host_proxy_passes_challenge() {
 	local host=$1 out
 	out=$(curl -sS -L --max-redirs 3 --max-time 10 -o /dev/null -w '%{http_code} %{content_type}' \
 		--resolve "$host:80:127.0.0.1" --resolve "$host:443:127.0.0.1" \
 		"http://$host/.well-known/acme-challenge/mocmail-check" 2>/dev/null) || return 1
-	[[ "$out" == "404 "*problem+json* ]]
+	[[ "$out" == "404 "*problem+json* || "$out" == "400 "*problem+json* ]]
 }
 
 # The site blocks to add to the server's own Caddy. They hold the proxy secret.
