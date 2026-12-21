@@ -33,7 +33,7 @@ Bring a domain and a cheap server. Run one command. Hand out addresses.
 - A setup page that walks you through DNS, checks your work and tells you what's missing.
 - One-time invitations that let people choose their own passwords and configure their devices.
 - Outgoing delivery through an established sending service, without having to establish the reputation of your own mail server.
-- Nightly backups and a documented recovery process.
+- Nightly backups on the server, and a [documented way](docs/host-guide.md#copy-backups-to-another-machine) to copy them somewhere else and recover onto a new server.
 
 Underneath it all are [Stalwart](https://stalw.art), an excellent open-source mail server, and [Roundcube](https://roundcube.net), an excellent open-source webmail client.
 
@@ -78,7 +78,7 @@ Docker and the firewall are your job. Install [Docker Engine](https://docs.docke
 Then clone this repository into a folder only root can change, and run the installer:
 
 ```bash
-sudo git clone <repository address> /opt/means-of-correspondence
+sudo git clone https://github.com/jotra7/means-of-correspondence.git /opt/means-of-correspondence
 cd /opt/means-of-correspondence
 sudo ./mocmail install mail.yourfamily.com
 ```
@@ -134,6 +134,7 @@ Consider a family of eight.
 | A ninth family member | $7/month | $0 |
 | A tenth family member | $7/month | $0 |
 | Email aliases | 30 per person | As many as you like |
+| Outgoing email | 2,000 a day per person | 1,000 a month for everyone together, about 4 a day each (free sending plan) |
 | Storage | 30 GB pooled per person | Whatever you provision |
 | Technical support | Google | The family member who installed this |
 | **Annual savings** | | **~$612** |
@@ -142,7 +143,7 @@ The comparison assumes Google's annual commitment pricing, a $5 server and usage
 
 ### What about sending costs?
 
-The entire household shares one SMTP2GO account. Its free plan allows 200 emails a day and 1,000 a month. Paid plans raise the limits; see [SMTP2GO's pricing](https://www.smtp2go.com/pricing/).
+The entire household shares one SMTP2GO account. Its free plan allows 200 emails a day and 1,000 a month. For a family of eight, that is about 4 emails a day per person to the outside world. A family that writes more than that needs a paid plan; see [SMTP2GO's pricing](https://www.smtp2go.com/pricing/).
 
 Incoming mail goes directly to your server. Mail between members of your collective is delivered locally. Neither consumes your sending allowance.
 
@@ -214,7 +215,7 @@ Automatic forwarding to outside addresses is disabled. Vacation replies remain a
 
 The first release does not include:
 
-- Importing existing mail from Gmail or other providers.
+- Importing existing mail from Gmail or other providers. Until then, see [Bring your old mail](#bring-your-old-mail).
 - Shared mailboxes.
 - Mailing lists.
 - Catch-all addresses.
@@ -231,15 +232,31 @@ sudo ./mocmail backup                  # Make a backup now
 sudo ./mocmail restore <backup file>   # Restore a backup
 ```
 
-A backup on the same server protects you from mistakes.
+These backups stay on the server. A backup on the same server protects you from mistakes.
 
 It does very little for you when the hosting company accidentally deletes the server, the disk fails or you forget to update an expired credit card.
 
-**Keep an off-site backup.**
+**Keep an off-site backup.** The simplest one is a computer at home that pulls the backups every night:
 
-The [host guide](docs/host-guide.md) explains how to store copies elsewhere and restore them onto a fresh server.
+```bash
+rsync -av --rsync-path="sudo rsync" you@mail.yourfamily.com:/opt/mocmail/backups/ ~/mocmail-backups/
+```
+
+Any machine you own works, or any storage that `rsync` or `rclone` can reach. The [host guide](docs/host-guide.md#copy-backups-to-another-machine) has the details and explains how to [restore onto a fresh server](docs/host-guide.md).
 
 Your family will forgive an outage. They will have considerably stronger opinions about losing fifteen years of correspondence.
+
+## Bring your old mail
+
+Importing from other providers is not built in yet. Until it is, [imapsync](https://imapsync.lamiral.info) copies a whole mailbox over IMAP from any computer. For Gmail, turn on 2-Step Verification, make an [app password](https://myaccount.google.com/apppasswords), and put each password in its own file so it does not appear in your shell history:
+
+```bash
+imapsync --gmail1 --user1 you@gmail.com --passfile1 ~/gmail-pass \
+         --host2 mail.yourfamily.com --ssl2 \
+         --user2 you@yourfamily.com --passfile2 ~/new-pass
+```
+
+You can run it again later; it copies only what is new. Copying years of mail takes hours. We have not tested every provider, so check a few folders before you tell Google goodbye. Calendars and contacts move separately: export them from Google and import them in your calendar and contacts apps.
 
 ## Routine maintenance
 
