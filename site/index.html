@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Means of Correspondence: email for your family, on your own domain</title>
+<meta name="description" content="Free, open-source, self-hosted email for families and friends. Bring a domain and a cheap server, run one command, hand out addresses.">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#c8201b">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+<meta property="og:title" content="Means of Correspondence">
+<meta property="og:description" content="Email belongs to the people. Self-hosted email for families and friends on their own domain.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://meansofcorrespondence.org/">
+<meta property="og:image" content="https://meansofcorrespondence.org/img/social.jpg">
+<meta property="og:image:alt" content="A postal worker raises an envelope before a red flag, above the words Means of Correspondence.">
+<meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="masthead">
+  <a class="wordmark" href="./">Means of Correspondence</a>
+  <nav aria-label="Main">
+    <ul>
+      <li><a href="#what-you-get">What you get</a></li>
+      <li><a href="#economics">Economics</a></li>
+      <li><a href="#install">Install</a></li>
+      <li><a href="https://github.com/jotra7/means-of-correspondence">Source on GitHub</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main id="main">
+
+<section class="hero" aria-labelledby="hero-title">
+  <div class="hero-art">
+    <img src="img/poster-1000.webp"
+         srcset="img/poster-640.webp 640w, img/poster-1000.webp 1000w"
+         sizes="(min-width: 960px) 46vw, 92vw"
+         width="1000" height="1000"
+         alt="Propaganda-style poster. A postal worker in a blue uniform and cap raises an envelope high, a red flag streaming behind her, above the words Means of Correspondence.">
+  </div>
+  <div class="hero-text">
+    <h1 id="hero-title">Email belongs to the people.</h1>
+    <p class="lede">For too long, the working family has been forced to rent its own name back from Google at seven dollars a head.</p>
+    <p>Means of Correspondence is free, open-source, self-hosted email for friends, families and fellow travelers. Bring a domain and a cheap server. Run one command. Hand out addresses.</p>
+    <p class="actions">
+      <a class="button" href="#install">Install it</a>
+      <a class="button button-quiet" href="https://github.com/jotra7/means-of-correspondence">Read the source</a>
+    </p>
+  </div>
+</section>
+
+<aside class="notice" aria-label="Project status">
+  <p><strong>The revolution is under construction.</strong> This project is in early development. The install commands and features below describe the intended first release. Please do not entrust us with your mother's email just yet.</p>
+</aside>
+
+<section id="who" class="band" aria-labelledby="who-title">
+  <div class="measure">
+    <h2 id="who-title">Who it is for</h2>
+    <p>You own a domain. You can rent a server for the price of a sandwich. The only thing standing between your mother and <code>mom@yourfamily.com</code> is forty years of mail server folklore.</p>
+    <p>We have read the folklore so you do not have to.</p>
+    <p>This project is for the person who wants to give their parents an email address without acquiring a second profession. If you enjoy running a mail server by hand, install <a href="https://stalw.art">Stalwart</a> yourself. You will have a lovely time.</p>
+  </div>
+</section>
+
+<section id="what-you-get" class="band" aria-labelledby="get-title">
+  <div class="measure">
+    <h2 id="get-title">What you get</h2>
+    <ul class="envelopes">
+      <li>Real mailboxes on your own domains, with as many addresses and aliases as your server can accommodate.</li>
+      <li>The mail apps people already use on iPhone, Android, Mac and Windows. Apple users can download a configuration profile. Everyone else gets their settings in ordinary language.</li>
+      <li>Calendar and contact sync through compatible apps.</li>
+      <li>Webmail for anyone with a browser.</li>
+      <li>A setup page that walks you through DNS, checks your work and tells you what is missing.</li>
+      <li>One-time invitations that let people choose their own passwords and set up their devices.</li>
+      <li>Outgoing delivery through an established sending service, so you do not have to build a reputation for your own mail server.</li>
+      <li>A daily sending limit for each person, and a notice in the sender's inbox when a message is refused.</li>
+      <li>Nightly backups on the server, and a documented way to copy them to another machine and recover onto a new server.</li>
+    </ul>
+    <p>Underneath it all are <a href="https://stalw.art">Stalwart</a>, an excellent open-source mail server, and <a href="https://roundcube.net">Roundcube</a>, an excellent open-source webmail client. We did not write a mail server. We have families.</p>
+    <p>There is no central Means of Correspondence server and no account with us. We have no idea how many of you there are.</p>
+  </div>
+</section>
+
+<section id="economics" class="band band-ledger" aria-labelledby="econ-title">
+  <div class="measure-wide">
+    <h2 id="econ-title">The Economics of Liberation</h2>
+    <p class="measure-text">Consider a family of eight.</p>
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="econ-caption">
+      <table>
+        <caption id="econ-caption">Google Workspace Starter compared with Means of Correspondence for a family of eight</caption>
+        <thead>
+          <tr><th scope="col"><span class="visually-hidden">Item</span></th><th scope="col">Google Workspace Starter</th><th scope="col">The Collective</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Monthly cost</th><td data-label="Google Workspace">$56</td><td data-label="The Collective">About $5</td></tr>
+          <tr><th scope="row">Annual cost</th><td data-label="Google Workspace">$672</td><td data-label="The Collective">About $60</td></tr>
+          <tr><th scope="row">A ninth family member</th><td data-label="Google Workspace">$7 a month</td><td data-label="The Collective">$0</td></tr>
+          <tr><th scope="row">A tenth family member</th><td data-label="Google Workspace">$7 a month</td><td data-label="The Collective">$0</td></tr>
+          <tr><th scope="row">Email aliases</th><td data-label="Google Workspace">30 per person</td><td data-label="The Collective">As many as you like</td></tr>
+          <tr><th scope="row">Outgoing email</th><td data-label="Google Workspace">2,000 a day per person</td><td data-label="The Collective">1,000 a month for everyone together, about 4 a day each (free sending plan)</td></tr>
+          <tr><th scope="row">Storage</th><td data-label="Google Workspace">30 GB pooled per person</td><td data-label="The Collective">Whatever you provision</td></tr>
+          <tr><th scope="row">Technical support</th><td data-label="Google Workspace">Google</td><td data-label="The Collective">The family member who installed this</td></tr>
+        </tbody>
+        <tfoot>
+          <tr><th scope="row">Annual savings</th><td class="empty"></td><td data-label="The Collective">About $612</td></tr>
+        </tfoot>
+      </table>
+    </div>
+    <div class="measure-text fineprint">
+      <p>The comparison assumes Google's annual commitment pricing, a $5 server and usage within the free sending allowance. Domain registration and off-server backup storage cost extra. Google Workspace also includes other applications that we have made absolutely no effort to reproduce.</p>
+      <p>The whole household shares one <a href="https://www.smtp2go.com">SMTP2GO</a> account. Its free plan allows 200 emails a day and 1,000 a month: about 4 a day per person for a family of eight. A family that writes more needs a paid plan; see <a href="https://www.smtp2go.com/pricing/">SMTP2GO's pricing</a>. Incoming mail and mail between members of your collective do not use the allowance.</p>
+      <p>We encourage large families.</p>
+    </div>
+  </div>
+</section>
+
+<section id="not-yet" class="band" aria-labelledby="not-title">
+  <div class="measure">
+    <h2 id="not-title">What it is not, yet</h2>
+    <p>A manifesto that conceals its limitations is just advertising.</p>
+    <h3>You still have to run a server</h3>
+    <p>Someone needs to install updates, watch the storage and make sure the backups work. We have made these jobs considerably easier. We have been unable to abolish them.</p>
+    <h3>You need the right internet connection</h3>
+    <p>A rented server with incoming port 25 open is the intended home. Most home internet connections will not do.</p>
+    <h3>Your sending reputation is shared</h3>
+    <p>Everyone on your server uses the same sending account. If your cousin sends a cryptocurrency newsletter to 8,000 strangers, the whole household may lose the ability to send mail. Choose your comrades carefully.</p>
+    <h3>Automatic forwarding to outside addresses is off</h3>
+    <p>Forwarding other people's mail through a service allowed to send only from your own domains causes delivery problems. Vacation replies still work.</p>
+    <h3>This is not end-to-end encrypted</h3>
+    <p>Your server administrator can read your mail. Choose one you trust, ideally one who comes to dinner. SMTP2GO handles the messages you send to outside addresses and keeps its own records of them.</p>
+    <h3>Still on the Five-Year Plan</h3>
+    <p>The first release does not include:</p>
+    <ul class="plain-list">
+      <li>Importing mail from Gmail or other providers. Until then, <a href="https://github.com/jotra7/means-of-correspondence#bring-your-old-mail">the README shows how to copy it with imapsync</a>.</li>
+      <li>Shared mailboxes.</li>
+      <li>Mailing lists.</li>
+      <li>Catch-all addresses.</li>
+      <li>Automatic setup of third-party DNS providers.</li>
+      <li>Automatic off-site backups.</li>
+      <li>A hosted edition.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="install" class="band band-install" aria-labelledby="install-title">
+  <div class="measure">
+    <h2 id="install-title">The Thirty-Minute Plan</h2>
+    <p>Most of the thirty minutes is spent waiting for DNS. The revolution is patient.</p>
+    <ol class="steps">
+      <li>
+        <h3>Rent a server</h3>
+        <p>A small Linux server with a public IP address and 2 GB of memory, around $5 a month. Ports 25, 80, 443, 465 and 993 must be reachable from the internet. Your provider may block outgoing port 25; that is fine. Incoming port 25 must be open.</p>
+      </li>
+      <li>
+        <h3>Point two names at it</h3>
+        <p>Make an A record for <code>mail.yourfamily.com</code> and one for <code>webmail.yourfamily.com</code>, both pointing at the server's IP address. Do not add AAAA records for them.</p>
+      </li>
+      <li>
+        <h3>Install</h3>
+        <p>Install Docker Engine with its Compose plugin and open the ports in your firewalls. Then run:</p>
+<pre><code>sudo git clone https://github.com/jotra7/means-of-correspondence.git /opt/means-of-correspondence
+cd /opt/means-of-correspondence
+sudo ./mocmail install mail.yourfamily.com</code></pre>
+        <p>The installer checks the ports, DNS and firewall, starts the services, gets certificates and schedules the nightly backup. It ends with a one-time setup code.</p>
+      </li>
+      <li>
+        <h3>Open the setup page</h3>
+        <p>Go to <code>https://mail.yourfamily.com/setup</code>, enter the code and choose a host password.</p>
+      </li>
+      <li>
+        <h3>Connect sending</h3>
+        <p>Make a free SMTP2GO account with an SMTP user and an API key, and enter them under Sending on the setup page.</p>
+      </li>
+      <li>
+        <h3>Add your domain</h3>
+        <p>The setup page lists the DNS records to publish, says what each one does in one sentence and checks them as they appear.</p>
+      </li>
+      <li>
+        <h3>Invite people</h3>
+        <p>Add a person and send them their invitation link. They choose a password, follow the instructions for their device and carry on using email as before, unaware that a revolution occurred.</p>
+      </li>
+    </ol>
+    <p>The <a href="https://github.com/jotra7/means-of-correspondence#readme">README</a> has every step in full. The <a href="https://github.com/jotra7/means-of-correspondence/blob/main/docs/host-guide.md">host guide</a> covers backups, restoring onto a new server, updates and the most likely problems.</p>
+  </div>
+</section>
+
+<section id="archives" class="band" aria-labelledby="archives-title">
+  <div class="measure">
+    <h2 id="archives-title">Preserve the archives</h2>
+    <p>Your server makes a backup every night and keeps the newest seven. Those backups stay on the server, so they protect you from mistakes but not from a dead disk or a deleted server.</p>
+    <p>Keep a copy somewhere else. The simplest is a computer at home that pulls the backups every night:</p>
+<pre><code>rsync -av --rsync-path="sudo rsync" you@mail.yourfamily.com:/opt/mocmail/backups/ ~/mocmail-backups/</code></pre>
+    <p>The <a href="https://github.com/jotra7/means-of-correspondence/blob/main/docs/host-guide.md#copy-backups-to-another-machine">host guide explains how to copy backups and restore them</a>. Your family will forgive an outage. They will have considerably stronger opinions about losing fifteen years of correspondence.</p>
+  </div>
+</section>
+
+<section id="join" class="band" aria-labelledby="join-title">
+  <div class="measure">
+    <h2 id="join-title">Join the struggle</h2>
+    <p>Issues, pull requests, translations and better documentation are welcome. We particularly want to hear from people who tried to install this, got confused and gave up. You are our intended audience, and we have failed you.</p>
+    <ul class="plain-list">
+      <li><a href="https://github.com/jotra7/means-of-correspondence">The repository on GitHub</a></li>
+      <li><a href="https://github.com/jotra7/means-of-correspondence/issues">Open an issue</a></li>
+      <li><a href="https://github.com/jotra7/means-of-correspondence/blob/main/docs/design.md">The design document</a></li>
+    </ul>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <p class="slogan">Workers of the world, reply all.</p>
+  <p>Means of Correspondence is released under the <a href="https://github.com/jotra7/means-of-correspondence/blob/main/LICENSE">MIT License</a>. Stalwart and Roundcube run as separate, unmodified services under their own licenses. You may even sell it, although we will have questions about your ideological development.</p>
+  <p>This site sets no cookies and loads nothing from anyone else.</p>
+</footer>
+</body>
+</html>
