@@ -24,3 +24,14 @@ services:
     volumes: !override
       - ./caddy/Caddyfile.behind-proxy:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
+
+networks:
+  moc:
+    # Caddy trusts X-Forwarded-For only from this gateway address (the web
+    # server's connections arrive from it). Docker would otherwise pick the
+    # gateway itself; Docker 29 takes the first address of ip_range.
+    ipam: !override
+      config:
+        - subnet: 10.213.71.0/24
+          ip_range: 10.213.71.128/25
+          gateway: 10.213.71.1

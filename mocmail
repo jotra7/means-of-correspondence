@@ -22,6 +22,9 @@ MOC_SUBNET=10.213.71.0/24
 # ports 80 and 443 and passes both hostnames to Caddy on this local port.
 PROXY_PORT=8480
 PROXY_PORTS=(25 465 993 "$PROXY_PORT")
+# The moc network's gateway (compose.behind-proxy.yaml), the only address
+# Caddy trusts X-Forwarded-For from (caddy/Caddyfile.behind-proxy).
+PROXY_GATEWAY=10.213.71.1
 DOCKER_URL=https://docs.docker.com/engine/install/
 
 say() { printf '%s\n' "$*"; }
@@ -488,6 +491,16 @@ cmd_install() {
 	STEP="starting everything"
 	dc up -d --quiet-pull
 	trap - ERR
+	if behind_proxy; then
+		local gateway
+		gateway=$(docker network inspect "${PROJECT}_moc" --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
+		if [ "$gateway" != "$PROXY_GATEWAY" ]; then
+			say "The moc network's gateway is ${gateway:-unknown}, not $PROXY_GATEWAY. Caddy would not" >&2
+			say "trust your web server's X-Forwarded-For, and every visitor would share one sign-in limit." >&2
+			install_failed
+			exit 1
+		fi
+	fi
 
 	local warn=0
 	say "Waiting for webmail to start (up to 3 minutes)..."
