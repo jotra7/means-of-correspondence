@@ -5,6 +5,12 @@
 # hostnames and passes every request to this Caddy on 127.0.0.1:8480, plain
 # HTTP. This Caddy gets no certificates. Stalwart still gets its own for the
 # mail ports: the challenge path reaches it through both web servers.
+#
+# Every local user and container on the server can reach 127.0.0.1:8480 too,
+# from the same address as the web server. So the web server also sends
+# X-Moc-Proxy-Secret, with the value install printed in its site blocks
+# (MOC_PROXY_SECRET in /opt/mocmail/secrets.env). A request without it is
+# refused, except the certificate challenge path.
 
 {
 	# Caddy's own admin API stays inside the container.
@@ -12,62 +18,80 @@
 	auto_https off
 
 	servers {
-		# Only the server's own web server reaches port 8480. Docker passes its
-		# connections on from the moc network's gateway, 10.213.71.1, so only that
-		# address may say who the visitor is (X-Forwarded-For). That web server
-		# sets the header itself and replaces any value the visitor sent.
-		# Right to left: a value a visitor adds on the left is never used.
+		# Docker passes the web server's connections on from the moc network's
+		# gateway, 10.213.71.1. Only that address may say who the visitor is
+		# (X-Forwarded-For); the web server sets the header itself and replaces
+		# any value the visitor sent. Right to left: a value a visitor adds on
+		# the left is never used.
 		trusted_proxies static 10.213.71.1/32
 		trusted_proxies_strict
 		client_ip_headers X-Forwarded-For
 	}
 }
 
+(from_web_server) {
+	@skipped_web_server {
+		not header X-Moc-Proxy-Secret {$MOC_PROXY_SECRET}
+		not path /.well-known/acme-challenge/*
+	}
+	respond @skipped_web_server "Not found." 404
+	# No service behind this Caddy ever sees the secret.
+	request_header -X-Moc-Proxy-Secret
+}
+
 # Mail hostname
 http://{$MOC_HOSTNAME}:8480 {
-	handle /.well-known/acme-challenge/* {
-		reverse_proxy stalwart:8080 {
-			header_up X-Forwarded-For {client_ip}
+	route {
+		import from_web_server
+
+		handle /.well-known/acme-challenge/* {
+			reverse_proxy stalwart:8080 {
+				header_up X-Forwarded-For {client_ip}
+			}
 		}
-	}
 
-	@dav path /dav/* /.well-known/caldav /.well-known/carddav
-	handle @dav {
-		reverse_proxy stalwart:8080 {
-			header_up X-Forwarded-For {client_ip}
+		@dav path /dav/* /.well-known/caldav /.well-known/carddav
+		handle @dav {
+			reverse_proxy stalwart:8080 {
+				header_up X-Forwarded-For {client_ip}
+			}
 		}
-	}
 
-	# Webmail moved to its own hostname. Old links and bookmarks follow.
-	handle /webmail {
-		redir https://{$MOC_WEBMAIL_HOSTNAME}/ 308
-	}
-	handle_path /webmail/* {
-		redir https://{$MOC_WEBMAIL_HOSTNAME}{uri} 308
-	}
+		# Webmail moved to its own hostname. Old links and bookmarks follow.
+		handle /webmail {
+			redir https://{$MOC_WEBMAIL_HOSTNAME}/ 308
+		}
+		handle_path /webmail/* {
+			redir https://{$MOC_WEBMAIL_HOSTNAME}{uri} 308
+		}
 
-	# Internal routes are for webmail's own calls to the front, never for outside.
-	@internal path /internal /internal/*
-	handle @internal {
-		respond "Not found." 404
-	}
+		# Internal routes are for webmail's own calls to the front, never for outside.
+		@internal path /internal /internal/*
+		handle @internal {
+			respond "Not found." 404
+		}
 
-	handle {
-		header X-Frame-Options DENY
-		header Content-Security-Policy "frame-ancestors 'none'"
-		reverse_proxy front:8000 {
-			# For a trusted request Caddy would add the web server's address
-			# after the visitor's. Every service here gets the visitor's only.
-			header_up X-Forwarded-For {client_ip}
+		handle {
+			header X-Frame-Options DENY
+			header Content-Security-Policy "frame-ancestors 'none'"
+			reverse_proxy front:8000 {
+				# For a trusted request Caddy would add the web server's address
+				# after the visitor's. Every service here gets the visitor's only.
+				header_up X-Forwarded-For {client_ip}
+			}
 		}
 	}
 }
 
 # Webmail hostname
 http://{$MOC_WEBMAIL_HOSTNAME}:8480 {
-	reverse_proxy roundcube:80 {
-		header_up X-Forwarded-For {client_ip}
-		# Roundcube falls back to X-Real-IP. Never pass one from the client.
-		header_up -X-Real-IP
+	route {
+		import from_web_server
+
+		reverse_proxy roundcube:80 {
+			header_up X-Forwarded-For {client_ip}
+			# Roundcube falls back to X-Real-IP. Never pass one from the client.
+			header_up -X-Real-IP
+		}
 	}
 }

@@ -16,17 +16,23 @@ Use this when the server already runs a web server on ports 80 and 443, for exam
 sudo ./mocmail install --behind-proxy mail.example.com
 ```
 
-The mail server still uses ports 25, 465 and 993 itself. The web pages listen only on `127.0.0.1:8480`, plain HTTP. Your web server answers HTTPS for the mail hostname and the webmail hostname and passes both to that port. The install does not change your web server's settings. It prints the site blocks to add and waits up to 30 minutes for them. For Caddy, add these to its Caddyfile and reload it with `sudo systemctl reload caddy`:
+The mail server still uses ports 25, 465 and 993 itself. The web pages listen only on `127.0.0.1:8480`, plain HTTP. Your web server answers HTTPS for the mail hostname and the webmail hostname and passes both to that port. The install does not change your web server's settings. It prints the site blocks to add and waits up to 30 minutes for them. For Caddy they look like this, with the secret the install prints. Add them to its Caddyfile and reload it with `sudo systemctl reload caddy`:
 
 ```
 mail.example.com {
-	reverse_proxy 127.0.0.1:8480
+	reverse_proxy 127.0.0.1:8480 {
+		header_up X-Moc-Proxy-Secret <secret from the install>
+	}
 }
 
 webmail.example.com {
-	reverse_proxy 127.0.0.1:8480
+	reverse_proxy 127.0.0.1:8480 {
+		header_up X-Moc-Proxy-Secret <secret from the install>
+	}
 }
 ```
+
+Other users and containers on the server can reach `127.0.0.1:8480` too. The secret tells your web server's requests apart from theirs: a request without it is refused. The secret is `MOC_PROXY_SECRET` in `/opt/mocmail/secrets.env`. Keep it only in root-owned files. After a restore, `mocmail restore` prints the blocks again with the secret from the backup; put those in place of the old ones.
 
 Your web server must keep doing these things:
 
@@ -34,7 +40,7 @@ Your web server must keep doing these things:
 - Set `X-Forwarded-For` to the visitor's address and replace any value the visitor sent. Caddy does this by default. The sign-in limits count wrong passwords per visitor from this header. Do not add `trusted_proxies` for these sites unless another proxy really sits in front of your web server.
 - Pass plain HTTP requests for `/.well-known/acme-challenge/` on the mail hostname on too. The mail server gets its own certificate for ports 465 and 993 this way. Caddy's redirect to HTTPS is fine.
 
-If the install stopped waiting before you added the blocks, add them and run `sudo ./mocmail certificate`. `mocmail status` then also checks the local port and the public HTTPS address of both hostnames. Backups, restore and update keep this mode.
+If the install stopped waiting before you added the blocks, add them and run `sudo ./mocmail certificate`. `mocmail status` also checks that the local port refuses requests without the secret, and that the public HTTPS address of both hostnames answers. Backups, restore and update keep this mode.
 
 ## What the server keeps
 

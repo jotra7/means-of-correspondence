@@ -15,6 +15,10 @@ services:
       - "0.0.0.0:993:993"
 
   caddy:
+    environment:
+      # Only requests that carry it reach the services (Caddyfile.behind-proxy).
+      # mocmail passes it from /opt/mocmail/secrets.env.
+      MOC_PROXY_SECRET: ${MOC_PROXY_SECRET:?run through mocmail, which passes MOC_PROXY_SECRET}
     ports: !override
       - "127.0.0.1:8480:8480"
     volumes: !override

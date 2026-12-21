@@ -40,10 +40,16 @@ compose_files() {
 	fi
 }
 
+# The secret the server's own web server sends to Caddy (behind a web server).
+proxy_secret() {
+	sed -n "s/^MOC_PROXY_SECRET='\\(.*\\)'\$/\\1/p" "$SECRETS" 2>/dev/null
+}
+
 dc() {
-	local files
+	local files secret=""
 	mapfile -t files < <(compose_files)
-	docker compose -p "$PROJECT" --env-file "$COMPOSE_ENV" "${files[@]}" "$@"
+	behind_proxy && secret=$(proxy_secret)
+	MOC_PROXY_SECRET=$secret docker compose -p "$PROJECT" --env-file "$COMPOSE_ENV" "${files[@]}" "$@"
 }
 
 # Run a provision command in a one-off container from the front's image
@@ -243,6 +249,7 @@ write_files() {
 		printf "MOC_DEFAULT_DOMAIN='%s'\n" "$domain"
 		printf "MOC_SECRET_KEY='%s'\n" "$(openssl rand -hex 32)"
 		printf "MOC_POSTMASTER_SECRET='%s'\n" "$(openssl rand -hex 24)"
+		[ "$proxy" -eq 0 ] || printf "MOC_PROXY_SECRET='%s'\n" "$(openssl rand -hex 32)"
 	} >"$SECRETS"
 	chmod 600 "$SECRETS" "$COMPOSE_ENV"
 }
@@ -308,13 +315,16 @@ host_proxy_passes_challenge() {
 	[[ "$out" == "404 "*problem+json* ]]
 }
 
-# The site blocks to add to the server's own Caddy.
+# The site blocks to add to the server's own Caddy. They hold the proxy secret.
 print_proxy_blocks() {
-	local host=$1 webmail=$2 name
+	local host=$1 webmail=$2 name secret
+	secret=$(proxy_secret)
 	for name in "$host" "$webmail"; do
 		say ""
 		say "$name {"
-		say "	reverse_proxy 127.0.0.1:$PROXY_PORT"
+		say "	reverse_proxy 127.0.0.1:$PROXY_PORT {"
+		say "		header_up X-Moc-Proxy-Secret $secret"
+		say "	}"
 		say "}"
 	done
 	say ""
@@ -327,13 +337,17 @@ explain_proxy_setup() {
 	say "and pass both to 127.0.0.1:$PROXY_PORT. For Caddy, add these site blocks to its"
 	say "Caddyfile (often /etc/caddy/Caddyfile) and reload it (sudo systemctl reload caddy):"
 	print_proxy_blocks "$host" "$webmail"
+	say "The X-Moc-Proxy-Secret line is a secret: keep it only in that root-owned file."
+	say "Without it, every request to 127.0.0.1:$PROXY_PORT is refused, so other"
+	say "users and containers on this server cannot pass themselves off as visitors."
 	say "Keep Caddy's defaults for these sites: it passes the Host header on as it"
 	say "came and sets X-Forwarded-For to the visitor's address, replacing any value"
 	say "the visitor sent. The sign-in limits count wrong passwords per visitor from"
 	say "that header. Do not add trusted_proxies for them unless another proxy really"
 	say "sits in front of your web server."
 	say "Another web server must do the same: HTTPS for both names, the Host header"
-	say "unchanged, X-Forwarded-For set to the visitor's address only, and plain HTTP"
+	say "unchanged, X-Forwarded-For set to the visitor's address only, the"
+	say "X-Moc-Proxy-Secret header as above, and plain HTTP"
 	say "requests for /.well-known/acme-challenge/ on $host passed on too (a"
 	say "redirect to HTTPS is fine)."
 }
@@ -383,7 +397,9 @@ install_failed() {
 	say "The install stopped before it finished (step: $STEP)." >&2
 	say "No mail has been received yet. To start again from nothing, remove the" >&2
 	say "half-made server and run the install again:" >&2
-	say "  sudo docker compose -p $PROJECT --env-file $COMPOSE_ENV $(compose_files | tr '\n' ' ')down -v" >&2
+	local env=""
+	behind_proxy && env="MOC_PROXY_SECRET=- "
+	say "  sudo ${env}docker compose -p $PROJECT --env-file $COMPOSE_ENV $(compose_files | tr '\n' ' ')down -v" >&2
 	say "  sudo rm -r $STATE_DIR" >&2
 }
 
@@ -564,7 +580,8 @@ dns_report() {
 }
 
 # Behind a web server: one status line each for the local port and the public
-# HTTPS address of a hostname. A working page answers 200.
+# HTTPS address of a hostname. Locally, a request without the web server's
+# secret must be refused (404). Publicly, a working page answers 200.
 proxy_report() {
 	local host=$1 path=$2 local_code public_code
 	if ! command -v curl >/dev/null 2>&1; then
@@ -574,10 +591,10 @@ proxy_report() {
 	local_code=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' -H "Host: $host" \
 		"http://127.0.0.1:$PROXY_PORT$path" 2>/dev/null || true)
 	public_code=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "https://$host$path" 2>/dev/null || true)
-	if [ "$local_code" = 200 ]; then
-		say "  $host local port $PROXY_PORT: answers"
+	if [ "$local_code" = 404 ]; then
+		say "  $host local port $PROXY_PORT: answers, and refuses requests without your web server's secret"
 	else
-		say "  $host local port $PROXY_PORT: NO ANSWER (got ${local_code:-nothing}). Check: sudo docker compose -p $PROJECT logs caddy"
+		say "  $host local port $PROXY_PORT: NOT AS EXPECTED (got ${local_code:-nothing}, wanted 404). Check: sudo docker compose -p $PROJECT logs caddy"
 	fi
 	if [ "$public_code" = 200 ]; then
 		say "  https://$host$path: answers"
@@ -805,12 +822,23 @@ cmd_restore() {
 		cd /v && tar -xz stalwart-data stalwart-etc front-data roundcube-data
 	' <"$file"
 	install -m 600 -o root -g root "$tmp/secrets.env" "$SECRETS"
+	# A backup from a default install has no web server secret yet.
+	if behind_proxy && [ -z "$(proxy_secret)" ]; then
+		printf "MOC_PROXY_SECRET='%s'\n" "$(openssl rand -hex 32)" >>"$SECRETS"
+	fi
 	rm -rf "$tmp"
 	trap - ERR
 
 	say "Starting everything."
 	dc up -d --quiet-pull >/dev/null
 	dc restart caddy >/dev/null
+	if behind_proxy; then
+		local webmail
+		webmail=$(sed -n 's/^MOC_WEBMAIL_HOSTNAME=//p' "$COMPOSE_ENV")
+		say "The backup brought its own web server secret. Replace this server's site"
+		say "blocks for $host and $webmail with these and reload your web server:"
+		print_proxy_blocks "$host" "$webmail"
+	fi
 	local counts
 	counts=$(stalwart_counts || true)
 	if [ -n "$counts" ]; then
