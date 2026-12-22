@@ -62,8 +62,8 @@ The builder is off until you save an OpenRouter key on the Websites page, with a
 
 - Each person has 50 MB for their draft, photos and saved versions together. Change it for one person on their page under People.
 - Uploads are limited to 60 MB at the web server.
-- Stop websites on a person's page stops them from turning one on, and takes theirs offline if it is on. Their files stay. Take offline and Put online do the same for one site.
-- A site that is turned on but not published yet, or that is offline, shows an "Under construction" page. A site you stopped shows nothing.
+- Stop websites on a person's page stops them from turning one on, and takes theirs offline if it is on. Their files stay. Take offline and Put online do the same for one site. Take offline also gives the draft a new preview link, so an old preview link stops working.
+- A site name that is turned on but not published yet, or that is offline, shows an "Under construction" page. A bare domain shows a site only while that site is published and online, and shows nothing otherwise. A site you stopped shows nothing.
 - Websites are in the backup. A restore brings them back.
 
 ### Site names are public

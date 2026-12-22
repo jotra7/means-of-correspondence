@@ -9,7 +9,7 @@ Means of Correspondence gives a family email on its own domain. A website for ea
 ## What it is
 
 - Every person can turn on a website at `name.ourfamily.com`. Websites are off until the person turns theirs on. The host can also show one person's site at the bare `ourfamily.com`.
-- Hosting is built in and free. A person can upload their own files or start from a plain starter page.
+- Hosting is built in and free. A person can upload their own files or start from a starter page in the poster style, with their name on it.
 - The AI builder is an add-on. The host pastes an OpenRouter key to turn it on. A person then describes the site on their own page (`/me`), and the builder writes it.
 - Sites are static: HTML, CSS, images and fonts. Published pages run no JavaScript.
 - Nothing goes live until the person presses Publish. A preview is available first. Earlier versions are kept, and the person can put one back.
@@ -111,11 +111,11 @@ previews/<token>                     link to people/<person-id>/draft
 placeholder                          the shared "Under construction" page
 ```
 
-Caddy reads only `hosts/` and `previews/`, so the web server needs no list of sites. A site name links to its live version while the site is published, online and allowed. A site that is allowed but not published yet, or published but offline, links to `placeholder`: a page in the poster style that says "Under construction" and shows no site name, because one folder serves every site. A site the host stopped has no link and answers 404. A bare domain links only to a published, online site. The front writes `placeholder` fresh from its templates on every start, so an update changes it. The front writes each link next to the old one and renames it into place, so a visitor never meets a missing site halfway through a change. When the front starts, it makes the links again from its database (`rebuild_links()`), so a restore needs nothing else.
+Caddy reads only `hosts/` and `previews/`, so the web server needs no list of sites. A site name links to its live version while the site is published, online and allowed. A site that is allowed but not published yet, or published but offline, links to `placeholder`: a page in the poster style that says "Under construction" and shows no site name, because one folder serves every site. A site the host stopped has no link, so it has no page. A bare domain links only to a published, online site. The front writes `placeholder` fresh from its templates on every start, so an update changes it. The front writes each link next to the old one and renames it into place, so a visitor never meets a missing site halfway through a change. When the front starts, it makes the links again from its database (`rebuild_links()`), so a restore needs nothing else.
 
 The person ID is Stalwart's account ID, never a name typed by anyone, so no path is built from user input. File names inside a site are checked against a fixed pattern: lower-case letters, digits, `-`, `_`, `.` and `/`, no `..`, no leading dot, at most 4 folder levels.
 
-Publish copies the draft to a new version folder, then moves the host link to it in one atomic rename. A file that did not change since the last version is a hard link to the earlier copy, so versions take almost no extra space. The last 20 versions are kept. Each person has 50 MB for draft, uploads and all versions together, and a file hard-linked into several versions counts once. The host can change the limit for one person.
+Publish hard-links every draft file into a new version folder, then moves the host link to it in one atomic rename. Nothing changes a draft file in place: the builder, the zip import and the starter page write a new file and rename it over the old one. So a published version never changes, and a file that did not change since the last version uses no extra space. The last 20 versions are kept. Each person has 50 MB for draft, uploads and all versions together, and a file hard-linked into several places counts once. A version that a publish removes does not count when that publish checks the limit. The person can delete photos on their page to free space, and the host can change the limit for one person.
 
 ### Which name a site gets
 
@@ -135,13 +135,13 @@ X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 ```
 
-Only these file types are served: .html, .css, .png, .jpg, .jpeg, .gif, .webp, .svg, .ico, .woff2, .txt. Anything else answers 404.
+Only these file types are served: .html, .css, .png, .jpg, .jpeg, .gif, .webp, .svg, .ico, .woff2, .txt. Anything else answers 404. A folder address without the last slash, such as `/about`, redirects to `/about/` when the folder has an `index.html`.
 
 Behind-proxy mode: websites work only when the host's web server is Caddy, because other web servers cannot get a certificate for a new name on request without DNS API access. `mocmail install` and `mocmail certificate` print the extra blocks for the host's Caddy: a global `on_demand_tls` block that asks `http://127.0.0.1:8480/moc-site-check`, and a catch-all `https://` block with `tls { on_demand }` that passes to `127.0.0.1:8480` with the same proxy secret. The check path answers without the secret, because it reveals only names already in public certificate logs. The Websites page tells a host whose block is missing that websites are not available on this server. (Claude's call.)
 
 ### Preview
 
-The draft is served at `name.ourfamily.com/.draft/<token>/` with the same headers as the live site. The token is random, changes on every publish, and is shown only on the person's own pages. Anyone with the link can see the draft; the conversation page says so. (Claude's call: a preview on the mail hostname would put a page anyone can write into on the same origin as the sign-in pages.)
+The draft is served at `name.ourfamily.com/.draft/<token>/` with the same headers as the live site. The token is random, changes on every publish and when the host takes the site offline, and is shown only on the person's own pages. Anyone with the link can see the draft; the conversation page says so. (Claude's call: a preview on the mail hostname would put a page anyone can write into on the same origin as the sign-in pages.)
 
 ### The builder
 
@@ -152,7 +152,7 @@ The draft is served at `name.ourfamily.com/.draft/<token>/` with the same header
   - `write_file(path, content)`, text files only, at most 200 KB each
   - `delete_file(path)`
   - `list_uploads()`, names, sizes and image dimensions
-  - `copy_upload(name, path)`, copies one of the person's photos into the draft, because the model cannot write binary files itself
+  - `copy_upload(name, path)`, puts one of the person's photos into the draft as a hard link to the upload, because the model cannot write binary files itself. Uploads are never changed after they are saved, so the photo counts once.
 - A run stops after 25 tool calls or when the model answers without a tool call.
 - `write_file` refuses a file with a `<script` tag, an `on...=` event attribute or a `javascript:` URL, and tells the model why. The Caddy header is what protects visitors; the refusal keeps the preview honest about what will work.
 - Uploaded files and the person's messages are the only outside text the model reads. It has no network, so text in a file cannot send anything anywhere.
@@ -179,9 +179,8 @@ The draft is served at `name.ourfamily.com/.draft/<token>/` with the same header
 
 ## Left to the builder
 
-- The system prompt, the starter page, and the default model. The model should be cheap, good at HTML and CSS, and support tool calls on OpenRouter.
+- The system prompt and the default model. The model should be cheap, good at HTML and CSS, and support tool calls on OpenRouter.
 - The exact page layouts, following the existing front templates.
-- How the starter page looks.
 - How the conversation page shows tool activity, if at all, while the builder works.
 
 ## Tests
