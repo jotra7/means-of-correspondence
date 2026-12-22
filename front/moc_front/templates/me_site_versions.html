@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% set title = 'Website versions' %}
+{% set layout = 'account' %}
+{% block content %}
+{% for m in flash %}<p role="status">{{ m }}</p>{% endfor %}
+<h1>Versions</h1>
+<p><a href="/me#website">Back to my account</a></p>
+{% if not rows %}
+<p>You have not published yet.</p>
+{% else %}
+<table>
+<thead><tr><th>Version</th><th>Published</th><th></th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+<td data-label="Version"><div>{{ r.number }}{% if r.live %} (live){% endif %}</div></td>
+<td data-label="Published"><div>{{ r.date }}</div></td>
+<td>{% if not r.live %}<form method="post" action="/me/site/putback" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+<input type="hidden" name="version" value="{{ r.number }}">
+<button class="quiet" type="submit">Put back</button>
+</form>{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+{% endblock %}

@@ -13,13 +13,13 @@ from pathlib import Path
 
 import ipaddress
 
-from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import apple_profile, arrival, auth, dns_check, notices, sender, sites, sso
+from . import apple_profile, arrival, auth, dns_check, notices, sender, sites, sso, uploads
 from .config import (
     MOC_HOSTNAME,
     MOC_POSTMASTER_SECRET,
@@ -43,6 +43,7 @@ from .stalwart import (
 )
 
 HERE = Path(__file__).parent
+MAX_UPLOAD_REQUEST = 60 * 1024 * 1024
 
 if not MOC_SECRET_KEY:
     raise RuntimeError("MOC_SECRET_KEY is not set")
@@ -75,6 +76,21 @@ app.add_middleware(
     same_site="lax",
     max_age=12 * 60 * 60,
 )
+
+
+@app.middleware("http")
+async def limit_site_uploads(request: Request, call_next):
+    """Refuse a website upload over 60 MB before the body is read."""
+    if request.url.path.startswith("/me/site/"):
+        try:
+            size = int(request.headers.get("content-length", "0"))
+        except ValueError:
+            size = 0
+        if size > MAX_UPLOAD_REQUEST:
+            return PlainTextResponse("That upload is larger than 60 MB.", status_code=413)
+    return await call_next(request)
+
+
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
 
@@ -931,6 +947,11 @@ def person_addresses(
         return person_page(request, person.id, 400, errors=[str(exc)], extras_value=extras)
     except StalwartError:
         return person_page(request, person.id, 502, errors=[MSG_STALWART], extras_value=extras)
+    # A site whose domain the person no longer has an address on goes offline.
+    kept = {person.address.rsplit("@", 1)[-1].lower()} | {d.lower() for _, _, d in extra}
+    site = sites.get(person.id)
+    if site is not None and site.domain not in kept and not site.offline:
+        sites.set_offline(person.id, True)
     request.session["flash"] = ["Extra addresses saved."]
     return RedirectResponse(f"/setup/people/{person.id}", status_code=303)
 
@@ -987,6 +1008,7 @@ def person_delete(
     except StalwartError:
         return person_page(request, person.id, 502, errors=[MSG_STALWART])
     auth.get_store().revoke_person(person.id)
+    sites.remove(person.id)
     notes = [MSG_REMOVED]
     try:
         default, overrides, stored = read_limits(st)
@@ -1328,7 +1350,61 @@ def require_person(request: Request, st: Stalwart):
     return person
 
 
+def person_domains(person) -> list[str]:
+    """Domains the person has an address on, first address first, no repeats."""
+    result: list[str] = []
+    for address in [person.address, *person.extra_addresses]:
+        domain = address.rsplit("@", 1)[-1].lower()
+        if domain not in result:
+            result.append(domain)
+    return result
+
+
+def show_date(epoch: int) -> str:
+    moment = datetime.fromtimestamp(epoch, timezone.utc)
+    return f"{moment.day} {moment:%b %Y}"
+
+
+def site_context(person) -> dict:
+    """What the Website section of /me shows."""
+    site = sites.get(person.id)
+    domains = person_domains(person)
+    context = {
+        "site": site,
+        "site_domains": domains,
+        "site_name_default": person.address.split("@", 1)[0].lower(),
+        "site_url": None,
+        "preview_url": None,
+        "site_state": "",
+        "site_lost_domain": False,
+        "usage_mb": 0,
+        "limit_mb": 0,
+        # Task 6 turns the assistant on and fills in spent and cap.
+        "builder_on": False,
+        "spent": 0,
+        "cap": 0,
+    }
+    if site is None:
+        return context
+    host = f"{site.name}.{site.domain}"
+    context["site_url"] = f"https://{host}/"
+    context["preview_url"] = f"https://{host}/.draft/{site.preview_token}/"
+    context["site_lost_domain"] = site.domain not in domains
+    context["usage_mb"] = round(sites.usage_bytes(person.id) / (1024 * 1024), 1)
+    context["limit_mb"] = sites.storage_limit(person.id) // (1024 * 1024)
+    if site.offline:
+        context["site_state"] = "offline"
+    elif site.live_version is None:
+        context["site_state"] = "draft, not published yet"
+    else:
+        published = dict(sites.versions(person.id)).get(site.live_version)
+        when = f", published {show_date(published)}" if published else ""
+        context["site_state"] = f"live{when}"
+    return context
+
+
 def me_page(request: Request, person, status: int = 200, **context):
+    context.update({k: v for k, v in site_context(person).items() if k not in context})
     try:
         shares, shares_error = (
             calendar_shares(STALWART_URL, STALWART_ADMIN_USER, STALWART_ADMIN_SECRET, person.address),
@@ -1586,3 +1662,199 @@ def me_unshare(
     auth.release_attempt(attempt)
     request.session["flash"] = [f"{other} can no longer see your calendar."]
     return RedirectResponse("/me", status_code=303)
+
+
+# ---- website -------------------------------------------------------------------
+
+MSG_SITE_OFF = "Your host has turned websites off for you."
+MSG_SITE_LOST_DOMAIN = (
+    "Choose a domain you have an address on before you put your website online."
+)
+
+
+def mail_domain_names(st: Stalwart) -> list[str]:
+    return [d.name.lower() for d in st.domains()]
+
+
+def site_error(request: Request, person, message: str | list[str], status: int = 400, **extra):
+    errors = [message] if isinstance(message, str) else list(message)
+    return me_page(request, person, status, site_errors=errors, **extra)
+
+
+def site_done(request: Request, message: str | list[str]) -> RedirectResponse:
+    request.session["flash"] = [message] if isinstance(message, str) else list(message)
+    return RedirectResponse("/me#website", status_code=303)
+
+
+def allowed_site(person):
+    """The person's site, or a SiteError when there is none or the host turned it off."""
+    site = sites.get(person.id)
+    if site is None:
+        raise sites.SiteError("You have no website yet.")
+    if not site.allowed:
+        raise sites.SiteError(MSG_SITE_OFF)
+    return site
+
+
+@app.post("/me/site/on", response_class=HTMLResponse)
+def me_site_on(
+    request: Request, name: str = Form(""), domain: str = Form(""), token: str = Form("")
+):
+    auth.check_form_token(request, token)
+    st = get_stalwart()
+    person = require_person(request, st)
+    name, domain = name.strip().lower(), domain.strip().lower()
+    try:
+        site = sites.turn_on(
+            person.id, name, domain, person.display_name or person.name,
+            person_domains(person), mail_domain_names(st),
+        )
+    except sites.SiteError as exc:
+        return site_error(request, person, str(exc), site_name_value=name)
+    except StalwartError:
+        return site_error(request, person, MSG_STALWART, 502, site_name_value=name)
+    return site_done(
+        request, f"Your website is on at {site.name}.{site.domain}. It is a draft until you publish it."
+    )
+
+
+@app.post("/me/site/rename", response_class=HTMLResponse)
+def me_site_rename(
+    request: Request, name: str = Form(""), domain: str = Form(""), token: str = Form("")
+):
+    auth.check_form_token(request, token)
+    st = get_stalwart()
+    person = require_person(request, st)
+    name, domain = name.strip().lower(), domain.strip().lower()
+    try:
+        old = allowed_site(person)
+        site = sites.rename(
+            person.id, name, domain, person_domains(person), mail_domain_names(st)
+        )
+        if (site.name, site.domain) == (old.name, old.domain):
+            return site_done(request, "Your website keeps its name.")
+        # A site taken offline for a lost domain comes back with a valid one.
+        if old.offline and old.domain not in person_domains(person):
+            sites.set_offline(person.id, False)
+    except sites.SiteError as exc:
+        return site_error(request, person, str(exc), site_name_value=name)
+    except StalwartError:
+        return site_error(request, person, MSG_STALWART, 502, site_name_value=name)
+    return site_done(
+        request, f"Your website is now at {site.name}.{site.domain}. The old name no longer works."
+    )
+
+
+@app.post("/me/site/publish", response_class=HTMLResponse)
+def me_site_publish(request: Request, token: str = Form("")):
+    auth.check_form_token(request, token)
+    person = require_person(request, get_stalwart())
+    try:
+        site = allowed_site(person)
+        sites.publish(person.id)
+    except sites.SiteError as exc:
+        return site_error(request, person, str(exc))
+    if site.offline:
+        return site_done(request, "Published. Your website stays offline until you put it online.")
+    return site_done(request, "Published. Your website is live.")
+
+
+@app.post("/me/site/offline", response_class=HTMLResponse)
+def me_site_offline(request: Request, token: str = Form("")):
+    auth.check_form_token(request, token)
+    person = require_person(request, get_stalwart())
+    try:
+        allowed_site(person)
+        sites.set_offline(person.id, True)
+    except sites.SiteError as exc:
+        return site_error(request, person, str(exc))
+    return site_done(request, "Your website is offline.")
+
+
+@app.post("/me/site/online", response_class=HTMLResponse)
+def me_site_online(request: Request, token: str = Form("")):
+    auth.check_form_token(request, token)
+    person = require_person(request, get_stalwart())
+    try:
+        site = allowed_site(person)
+        if site.domain not in person_domains(person):
+            raise sites.SiteError(MSG_SITE_LOST_DOMAIN)
+        sites.set_offline(person.id, False)
+    except sites.SiteError as exc:
+        return site_error(request, person, str(exc))
+    return site_done(request, "Your website is online.")
+
+
+@app.post("/me/site/photo", response_class=HTMLResponse)
+def me_site_photo(
+    request: Request,
+    file: list[UploadFile] = File(default=[]),
+    token: str = Form(""),
+):
+    auth.check_form_token(request, token)
+    person = require_person(request, get_stalwart())
+    try:
+        allowed_site(person)
+    except sites.SiteError as exc:
+        return site_error(request, person, str(exc))
+    chosen = [f for f in file if f.filename]
+    if not chosen:
+        return site_error(request, person, "Choose at least one photo.")
+    saved, problems = 0, []
+    for item in chosen:
+        data = item.file.read(uploads.MAX_PHOTO_BYTES + 1)
+        try:
+            uploads.save_photo(person.id, item.filename, data)
+            saved += 1
+        except sites.SiteError as exc:
+            problems.append(f"{item.filename}: {exc}")
+    if problems:
+        notes = [f"Added {saved} of {len(chosen)} photos."] if saved else []
+        return site_error(request, person, problems, notices=notes)
+    return site_done(request, f"Added {saved} photo{'' if saved == 1 else 's'}.")
+
+
+@app.post("/me/site/zip", response_class=HTMLResponse)
+def me_site_zip(
+    request: Request, file: UploadFile | None = File(default=None), token: str = Form("")
+):
+    auth.check_form_token(request, token)
+    person = require_person(request, get_stalwart())
+    try:
+        allowed_site(person)
+        if file is None or not file.filename:
+            raise sites.SiteError("Choose a zip file.")
+        skipped = uploads.import_zip(person.id, file.file.read(uploads.MAX_ZIP_BYTES + 1))
+    except sites.SiteError as exc:
+        return site_error(request, person, str(exc))
+    notes = ["Your draft now holds the files from your zip."]
+    if skipped:
+        notes.append("Skipped: " + ", ".join(skipped))
+    return site_done(request, notes)
+
+
+@app.get("/me/site/versions", response_class=HTMLResponse)
+def me_site_versions(request: Request):
+    person = require_person(request, get_stalwart())
+    site = sites.get(person.id)
+    if site is None:
+        return RedirectResponse("/me#website", status_code=303)
+    rows = [
+        {"number": n, "date": show_date(when), "live": n == site.live_version}
+        for n, when in sites.versions(person.id)
+    ]
+    return page(request, "me_site_versions.html", site=site, rows=rows, person=person)
+
+
+@app.post("/me/site/putback", response_class=HTMLResponse)
+def me_site_putback(request: Request, version: str = Form(""), token: str = Form("")):
+    auth.check_form_token(request, token)
+    person = require_person(request, get_stalwart())
+    try:
+        allowed_site(person)
+        if not version.isdigit():
+            raise sites.SiteError("That version no longer exists.")
+        sites.put_back(person.id, int(version))
+    except sites.SiteError as exc:
+        return site_error(request, person, str(exc))
+    return site_done(request, f"Version {int(version)} is live again.")

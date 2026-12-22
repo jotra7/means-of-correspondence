@@ -103,4 +103,89 @@
 <button type="submit">Share</button>
 </form>
 
+<h2 id="website">Website</h2>
+{% for m in site_errors|default([]) %}<p class="error" role="alert">{{ m }}</p>{% endfor %}
+{% if not site %}
+<form method="post" action="/me/site/on">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Name
+<input name="name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40" value="{{ site_name_value or site_name_default }}" required></label>
+{% if site_domains|length > 1 %}
+<label>Domain
+<select name="domain">
+{% for d in site_domains %}<option value="{{ d }}"{% if loop.first %} selected{% endif %}>.{{ d }}</option>{% endfor %}
+</select></label>
+{% else %}
+<p>.{{ site_domains[0] }}</p>
+<input type="hidden" name="domain" value="{{ site_domains[0] }}">
+{% endif %}
+<p>This name will be public. Anyone can find it in the public lists of web certificates.</p>
+<button type="submit">Turn on my website</button>
+</form>
+{% elif not site.allowed %}
+<p>Your host has turned websites off for you.</p>
+{% else %}
+{% if site_lost_domain %}
+<p class="error" role="alert">Your site is offline because you no longer have an address on {{ site.domain }}. Choose another domain to put it back online.</p>
+{% endif %}
+<p>{% if site.offline or not site.live_version %}{{ site.name }}.{{ site.domain }}{% else %}<a href="{{ site_url }}">{{ site.name }}.{{ site.domain }}</a>{% endif %}
+ ({{ site_state }})</p>
+<form method="post" action="/me/site/rename">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Name
+<input name="name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40" value="{{ site_name_value or site.name }}" required></label>
+{% if site_domains|length > 1 or site_lost_domain %}
+<label>Domain
+<select name="domain">
+{% for d in site_domains %}<option value="{{ d }}"{% if d == site.domain or (site_lost_domain and loop.first) %} selected{% endif %}>.{{ d }}</option>{% endfor %}
+</select></label>
+{% else %}
+<p>.{{ site.domain }}</p>
+<input type="hidden" name="domain" value="{{ site.domain }}">
+{% endif %}
+<button class="quiet" type="submit">Change</button>
+</form>
+
+<p><a class="button quiet" href="{{ preview_url }}">Preview</a></p>
+<p>Anyone with the preview link can see your draft.</p>
+<form method="post" action="/me/site/publish">
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit">Publish</button>
+</form>
+
+<form method="post" action="/me/site/photo" enctype="multipart/form-data">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Photos
+<input type="file" name="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple required></label>
+<button class="quiet" type="submit">Upload photos</button>
+</form>
+
+<form method="post" action="/me/site/zip" enctype="multipart/form-data">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Zip file
+<input type="file" name="file" accept=".zip,application/zip" required></label>
+<button class="quiet" type="submit">Upload a zip</button>
+<p>A zip file replaces your draft.</p>
+</form>
+
+{# Task 6 adds the assistant button here, shown when builder_on is true. #}
+
+<p><a class="button quiet" href="/me/site/versions">Versions</a></p>
+
+{% if site.offline %}
+{% if not site_lost_domain %}
+<form method="post" action="/me/site/online">
+<input type="hidden" name="token" value="{{ token }}">
+<button class="quiet" type="submit">Put online</button>
+</form>
+{% endif %}
+{% else %}
+<form method="post" action="/me/site/offline">
+<input type="hidden" name="token" value="{{ token }}">
+<button class="danger" type="submit">Take offline</button>
+</form>
+{% endif %}
+<p>{{ usage_mb }} MB of {{ limit_mb }} MB used</p>
+{% endif %}
+
 {% endblock %}
