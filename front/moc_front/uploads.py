@@ -9,6 +9,7 @@ name rules accepted it.
 from __future__ import annotations
 
 import io
+import lzma
 import os
 import re
 import secrets
@@ -33,6 +34,7 @@ HEIC_MESSAGE = (
 )
 _BAD_PHOTO = "That file is not a photo this site can use. Use JPEG, PNG, GIF or WebP."
 _DAMAGED = "That photo looks damaged."
+_UNREADABLE = "This photo could not be read."
 
 _EXT_KIND = {
     ".jpg": "jpeg",
@@ -150,7 +152,7 @@ def _strip_jpeg(data: bytes) -> bytes:
     n = len(data)
     while True:
         if i + 2 > n:
-            raise SiteError(_DAMAGED)
+            raise SiteError(_UNREADABLE)
         if data[i] != 0xFF:
             raise SiteError(_DAMAGED)
         marker = data[i + 1]
@@ -171,9 +173,26 @@ def _strip_jpeg(data: bytes) -> bytes:
         if length < 2 or end > n:
             raise SiteError(_DAMAGED)
         if marker == 0xDA:
-            # Start of scan: the rest is compressed image data.
-            out += data[i:]
-            return bytes(out)
+            # Start of scan: keep the header, then walk the compressed data
+            # up to the next real marker (more segments, or the end).
+            out += data[i:end]
+            j = end
+            while j < n:
+                if data[j] == 0xFF and j + 1 < n:
+                    nxt = data[j + 1]
+                    if nxt == 0xFF:
+                        j += 1
+                        continue
+                    if nxt == 0x00 or 0xD0 <= nxt <= 0xD7:
+                        j += 2
+                        continue
+                    break
+                j += 1
+            else:
+                raise SiteError(_UNREADABLE)
+            out += data[end:j]
+            i = j
+            continue
         if 0xE1 <= marker <= 0xEF or marker == 0xFE:
             i = end
             continue
@@ -443,6 +462,8 @@ def import_zip(person_id: str, data: bytes) -> list[str]:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
         raise SiteError("That file is not a zip file.") from None
+    except (ValueError, OSError):
+        raise SiteError("This zip file could not be read.") from None
     with zf:
         infos = zf.infolist()
         if len(infos) > MAX_ZIP_ENTRIES:
@@ -476,7 +497,10 @@ def import_zip(person_id: str, data: bytes) -> list[str]:
                         continue
                     try:
                         content, total = _read_counted(zf, info, total)
-                    except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError):
+                    except (
+                        zipfile.BadZipFile, zlib.error, lzma.LZMAError, OSError,
+                        EOFError, NotImplementedError, RuntimeError,
+                    ):
                         skipped.append(name)
                         continue
                     kind = _EXT_KIND.get(ext)
