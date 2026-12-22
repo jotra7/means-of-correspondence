@@ -97,7 +97,7 @@ A site name is a single label: lower-case letters, digits and `-`, 1 to 40 chara
 
 These names are reserved: `mail`, `webmail`, `www`, `autoconfig`, `autodiscover`, `mta-sts`, `_dmarc`, and the first labels of the install's own mail and webmail hostnames. A name already taken on that domain is refused.
 
-The person can change the name later. The old name stops answering, and the preview link changes. If the host removes the person's last address on the site's domain, the site goes offline, its name stops answering and gets no certificate, and its preview link stops. This lasts until the person moves the site to a domain they still have, or the address comes back and the site is put online.
+The person can change the name later. The old name stops answering, and the preview link changes. If the host removes the person's last address on the site's domain, its name stops answering and gets no certificate, and its preview link stops. This lasts until the person moves the site to a domain they still have, or the address comes back. Whether the site is offline does not change.
 
 ## Serving and certificates
 

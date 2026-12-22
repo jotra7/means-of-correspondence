@@ -591,7 +591,7 @@ def set_offline(person_id: str, offline: bool, by_host: bool = False) -> None:
     The host's offline also gives the site a new preview link, so the old one
     stops at once, and only the host can put the site back online. The caller
     checks that the person still has an address on the site's domain before
-    putting it online; online clears a lost domain.
+    putting it online.
     """
     with _lock:
         site = _require(person_id)
@@ -604,44 +604,45 @@ def set_offline(person_id: str, offline: bool, by_host: bool = False) -> None:
         token = (
             secrets.token_urlsafe(24) if by_host and offline else site.preview_token
         )
-        lost = site.lost_domain and offline
         with _db() as db:
             db.execute(
-                "UPDATE sites SET offline=?, offline_by_host=?, lost_domain=?, "
-                "preview_token=? WHERE person_id=?",
-                (int(offline), int(from_host), int(lost), token, person_id),
+                "UPDATE sites SET offline=?, offline_by_host=?, preview_token=? "
+                "WHERE person_id=?",
+                (int(offline), int(from_host), token, person_id),
             )
         new = dataclasses.replace(
             site, offline=bool(offline), offline_by_host=from_host,
-            lost_domain=lost, preview_token=token,
+            preview_token=token,
         )
         if token != site.preview_token:
             _remove_preview(site)
         _sync_site(new)
 
 
-def lose_domain(person_id: str) -> None:
-    """The person has no address left on the site's domain.
+def sync_domain(person_id: str, person_domains: list[str] | set[str]) -> None:
+    """Match the site to the domains the person has an address on.
 
-    The site goes offline, loses its links and preview, gets a new preview
-    token, and its name gets no certificate. Choosing another domain, or
-    putting the site online once the address is back, ends this.
+    With no address left on the site's domain, the site loses its links and
+    preview, gets a new preview token, and its name gets no certificate.
+    Whether it is offline does not change. When the address comes back, or
+    the person moves the site to another domain, it returns as it was.
     """
     with _lock:
         site = get(person_id)
-        if site is None or site.lost_domain:
+        if site is None:
             return
-        token = secrets.token_urlsafe(24)
+        lost = site.domain not in person_domains
+        if lost == site.lost_domain:
+            return
+        token = secrets.token_urlsafe(24) if lost else site.preview_token
         with _db() as db:
             db.execute(
-                "UPDATE sites SET offline=1, lost_domain=1, preview_token=? "
-                "WHERE person_id=?",
-                (token, person_id),
+                "UPDATE sites SET lost_domain=?, preview_token=? WHERE person_id=?",
+                (int(lost), token, person_id),
             )
-        _remove_preview(site)
-        _sync_site(dataclasses.replace(
-            site, offline=True, lost_domain=True, preview_token=token
-        ))
+        if lost:
+            _remove_preview(site)
+        _sync_site(dataclasses.replace(site, lost_domain=lost, preview_token=token))
 
 
 def set_allowed(person_id: str, allowed: bool) -> None:

@@ -128,7 +128,7 @@
 {% if site_lost_domain %}
 <p class="error" role="alert">Your site is offline because you no longer have an address on {{ site.domain }}. Choose another domain to put it back online.</p>
 {% endif %}
-<p>{% if site.offline or not site.live_version %}{{ site.name }}.{{ site.domain }}{% else %}<a href="{{ site_url }}">{{ site.name }}.{{ site.domain }}</a>{% endif %}
+<p>{% if site.offline or site_lost_domain or not site.live_version %}{{ site.name }}.{{ site.domain }}{% else %}<a href="{{ site_url }}">{{ site.name }}.{{ site.domain }}</a>{% endif %}
  ({{ site_state }})</p>
 <form method="post" action="/me/site/rename">
 <input type="hidden" name="token" value="{{ token }}">

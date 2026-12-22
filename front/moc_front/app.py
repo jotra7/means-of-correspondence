@@ -60,6 +60,17 @@ async def lifespan(_app: FastAPI):
         logging.getLogger(__name__).warning(
             "Website links not rebuilt: %s", type(err).__name__
         )
+    try:
+        # Sites whose person lost the domain while the front was older.
+        owners = {s.person_id for s in sites.all_sites()}
+        if owners:
+            for person in get_stalwart().people():
+                if person.id in owners:
+                    sites.sync_domain(person.id, person_domains(person))
+    except Exception as err:  # noqa: BLE001 - checked again on each page view
+        logging.getLogger(__name__).warning(
+            "Website domains not checked: %s", type(err).__name__
+        )
     builder.mark_interrupted()
     task = asyncio.create_task(notices.run_forever())
     cleanup = asyncio.create_task(sso.discard_expired())
@@ -1053,9 +1064,7 @@ def person_addresses(
     # A site whose domain the person no longer has an address on goes offline
     # and loses its links, its preview and its certificate.
     kept = {a.rsplit("@", 1)[-1].lower() for a in [person.address, *(a for a, _, _ in extra)]}
-    site = sites.get(person.id)
-    if site is not None and site.domain not in kept:
-        sites.lose_domain(person.id)
+    sites.sync_domain(person.id, kept)
     request.session["flash"] = ["Extra addresses saved."]
     return RedirectResponse(f"/setup/people/{person.id}", status_code=303)
 
@@ -1294,7 +1303,8 @@ def websites_page(
             "person": names.get(site.person_id, site.person_id),
             "host": f"{site.name}.{site.domain}",
             "state": site_state_text(site),
-            "serving": site.live_version is not None and not site.offline and site.allowed,
+            "serving": site.live_version is not None and not site.offline and site.allowed
+            and not site.lost_domain,
             "offline": site.offline,
             "allowed": site.allowed,
             "spent": dollars(totals.get(site.person_id, 0) / 1_000_000),
@@ -1743,6 +1753,10 @@ def site_context(person) -> dict:
     if context["builder_on"]:
         context["spent"] = dollars(builder.spent_microdollars(person.id) / 1_000_000)
         context["cap"] = dollars(builder.cap_cents(person.id) / 100)
+    if site.lost_domain != (site.domain not in domains):
+        sites.sync_domain(person.id, domains)
+        site = sites.get(person.id)
+        context["site"] = site
     host = f"{site.name}.{site.domain}"
     context["site_url"] = f"https://{host}/"
     if not site.lost_domain:
@@ -1757,6 +1771,8 @@ def site_context(person) -> dict:
         ]
     if site.offline_by_host:
         context["site_state"] = "offline, taken offline by your host"
+    elif site.lost_domain:
+        context["site_state"] = "offline, no address on its domain"
     elif site.offline:
         context["site_state"] = "offline"
     elif site.live_version is None:
@@ -2098,12 +2114,6 @@ def me_site_rename(
         )
         if (site.name, site.domain) == (old.name, old.domain):
             return site_done(request, "Your website keeps its name.")
-        # A site taken offline for a lost domain comes back with a valid one,
-        # unless the host took it offline.
-        if old.offline and not old.offline_by_host and (
-            old.lost_domain or old.domain not in person_domains(person)
-        ):
-            sites.set_offline(person.id, False)
     except sites.SiteError as exc:
         return site_error(request, person, str(exc), site_name_value=name)
     except StalwartError:
