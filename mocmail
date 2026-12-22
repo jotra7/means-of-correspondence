@@ -333,6 +333,26 @@ print_proxy_blocks() {
 		say "}"
 	done
 	say ""
+	say "Personal websites need one more pair of blocks, for Caddy only. The first goes"
+	say "inside the global options block at the top of your Caddyfile (merge it with an"
+	say "existing one). The second, the catch-all https:// block, must come after all"
+	say "your other sites:"
+	say ""
+	say "{"
+	say "	on_demand_tls {"
+	say "		ask http://127.0.0.1:$PROXY_PORT/moc-site-check"
+	say "	}"
+	say "}"
+	say ""
+	say "https:// {"
+	say "	tls {"
+	say "		on_demand"
+	say "	}"
+	say "	reverse_proxy 127.0.0.1:$PROXY_PORT {"
+	say "		header_up X-Moc-Proxy-Secret $secret"
+	say "	}"
+	say "}"
+	say ""
 }
 
 explain_proxy_setup() {
@@ -638,6 +658,16 @@ cmd_status() {
 	say "Services:"
 	dc ps -a --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
 	say ""
+	say "Disk:"
+	local mp mb=0
+	if mp=$(docker volume inspect -f '{{.Mountpoint}}' "${PROJECT}_sites" 2>/dev/null); then
+		mb=$(du -sm "$mp" 2>/dev/null | cut -f1 || true)
+	fi
+	say "  Websites: ${mb:-0} MB"
+	if [ -d "$BACKUP_DIR" ]; then
+		say "  Backups: $(du -sm "$BACKUP_DIR" 2>/dev/null | cut -f1 || true) MB in $BACKUP_DIR"
+	fi
+	say ""
 	say "Certificates:"
 	cert_expiry "$host" 993
 	cert_expiry "$host" 443
@@ -657,11 +687,15 @@ cmd_status() {
 
 BACKUP_DIR=$STATE_DIR/backups
 BACKUP_KEEP=7
-VOLUMES=(stalwart-data stalwart-etc front-data roundcube-data)
+VOLUMES=(stalwart-data stalwart-etc front-data roundcube-data sites)
+# What a backup holds, as `tar -t` lists it (sorted, one space after each).
+# Backups made before websites existed have no sites folder.
+BACKUP_NAMES="front-data roundcube-data secrets.env sites stalwart-data stalwart-etc "
+BACKUP_NAMES_OLD="front-data roundcube-data secrets.env stalwart-data stalwart-etc "
 UNIT_DIR=/etc/systemd/system
 
 # Run a shell command in a one-off container from the front's image, with the
-# four volumes mounted at /v/<name>. Usage: volume_run ro|rw [docker options] -- <sh arguments>
+# volumes mounted at /v/<name>. Usage: volume_run ro|rw [docker options] -- <sh arguments>
 volume_run() {
 	local mode=$1 opts=() v
 	shift
@@ -725,16 +759,16 @@ cmd_backup() {
 	trap 'restart_after_backup; rm -f "$partial"' EXIT
 	dcp stop stalwart front roundcube >/dev/null
 	if ! volume_run ro -v "$SECRETS:/v/secrets.env:ro" -- \
-		-c 'cd /v && tar -cz stalwart-data stalwart-etc front-data roundcube-data secrets.env' >"$partial"; then
+		-c 'cd /v && tar -cz stalwart-data stalwart-etc front-data roundcube-data sites secrets.env' >"$partial"; then
 		stop "The backup failed. Nothing was kept. Stalwart, front and roundcube are being started again."
 	fi
 	restart_after_backup
 	trap - EXIT
 
-	# The file must list all five items before it counts as a backup.
+	# The file must list all six items before it counts as a backup.
 	local names
 	names=$(tar -tzf "$partial" | cut -d/ -f1 | sort -u | tr '\n' ' ')
-	if [ "$names" != "front-data roundcube-data secrets.env stalwart-data stalwart-etc " ]; then
+	if [ "$names" != "$BACKUP_NAMES" ]; then
 		rm -f "$partial"
 		stop "The backup file did not hold everything. It was removed. Nothing else was changed."
 	fi
@@ -788,8 +822,13 @@ cmd_restore() {
 	require_root_owned_checkout
 	local names
 	names=$(tar -tzf "$file" | cut -d/ -f1 | sort -u | tr '\n' ' ')
-	[ "$names" = "front-data roundcube-data secrets.env stalwart-data stalwart-etc " ] ||
+	local items=(stalwart-data stalwart-etc front-data roundcube-data sites)
+	if [ "$names" = "$BACKUP_NAMES_OLD" ]; then
+		items=(stalwart-data stalwart-etc front-data roundcube-data)
+		say "This backup has no websites."
+	elif [ "$names" != "$BACKUP_NAMES" ]; then
 		stop "$file is not a Means of Correspondence backup. Nothing was changed."
+	fi
 	# secrets.env must be one plain file, not a link to another file.
 	[ "$(tar -tvzf "$file" secrets.env 2>/dev/null | cut -c1)" = "-" ] ||
 		stop "$file holds secrets.env as something other than a plain file. Nothing was changed."
@@ -833,11 +872,11 @@ cmd_restore() {
 	say "Replacing the mail server's data."
 	volume_run rw -i -- -c '
 		set -e
-		for v in stalwart-data stalwart-etc front-data roundcube-data; do
+		for v in stalwart-data stalwart-etc front-data roundcube-data sites; do
 			find /v/$v -mindepth 1 -delete
 		done
-		cd /v && tar -xz stalwart-data stalwart-etc front-data roundcube-data
-	' <"$file"
+		cd /v && tar -xz "$@"
+	' sh "${items[@]}" <"$file"
 	install -m 600 -o root -g root "$tmp/secrets.env" "$SECRETS"
 	# A backup from a default install has no web server secret yet.
 	if behind_proxy && [ -z "$(proxy_secret)" ]; then

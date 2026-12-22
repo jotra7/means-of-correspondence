@@ -42,9 +42,40 @@ Your web server must keep doing these things:
 
 If the install stopped waiting before you added the blocks, add them and run `sudo ./mocmail certificate`. `mocmail status` also checks that the local port refuses requests without the secret, and that the public HTTPS address of both hostnames answers. Backups, restore and update keep this mode.
 
+## Websites
+
+Each person can turn on one personal website at `name.yourfamily.com`, from their own account page. Sites are static: HTML, CSS and images, with no scripts. Websites are off for a person until they turn theirs on. An optional builder writes the site from a conversation.
+
+### Set up
+
+1. Add one DNS record for each domain: an A record named `*` (written `*.yourfamily.com`) that points at the server. The domain's page on the setup page lists it and shows whether it is found.
+2. Open Websites on the setup page. It lists every site with its state and this month's builder spending.
+3. To show one person's site at the bare domain (`yourfamily.com`), open the domain's page. It offers this once `yourfamily.com` itself points at this server. Choose the person under Website on the domain.
+
+The first time someone visits a site name, the server asks Let's Encrypt for a certificate for it. It does this only for a name a person has turned on, so nobody can use up your certificate limits by guessing names.
+
+### The builder
+
+The builder is off until you save an OpenRouter key on the Websites page, with a model. The key is shown to nobody afterward. Every request the builder makes is paid from that key, so give the key its own spending limit in OpenRouter. Each person can spend $2.00 a month on the builder by default. Change the default on the Websites page, or one person's limit on their page under People. The month is the calendar month in UTC. When OpenRouter bills a request without saying what it cost, or a request may have been billed without a usable answer, the person is charged an estimate, so the limit still holds. Turn the builder off with the button on the same page. That removes the key and leaves every site as it is.
+
+### Limits and control
+
+- Each person has 50 MB for their draft, photos and saved versions together. Change it for one person on their page under People.
+- Uploads are limited to 60 MB at the web server.
+- Stop websites on a person's page stops them from turning one on, and takes theirs offline if it is on. Their files stay. Take offline and Put online do the same for one site.
+- Websites are in the backup. A restore brings them back.
+
+### Site names are public
+
+Every site name appears in the public lists of web certificates, where anyone can find it. The person chooses the name and the domain before turning the site on, and the page tells them so. Do not turn on a website for someone who should not have their name there.
+
+### Behind another web server
+
+Websites work behind another web server only when it is Caddy. Other web servers cannot get a certificate for a new name on request. `mocmail install --behind-proxy` and `mocmail certificate` print the extra blocks for Caddy: one for the global options at the top of the Caddyfile, and a catch-all `https://` block. The catch-all must come after all your other sites. It uses `tls { on_demand }` and passes to `127.0.0.1:8480` with the same secret as the other blocks. The global block asks `http://127.0.0.1:8480/moc-site-check` before Caddy requests a certificate. If you run a different web server, the mail server and webmail work as before and websites stay unavailable.
+
 ## What the server keeps
 
-All mail, calendars, contacts, addresses, passwords and settings live in four Docker volumes on the server. The server's own secrets live in `/opt/mocmail/secrets.env`. A backup holds all of these in one file.
+All mail, calendars, contacts, addresses, passwords and settings live in Docker volumes on the server. People's websites are in one of them. The server's own secrets live in `/opt/mocmail/secrets.env`. A backup holds all of these in one file.
 
 A backup file contains those secrets. Treat it like a password: keep it private and never post it.
 
@@ -99,7 +130,7 @@ Use the same mail hostname as the old server. `mocmail restore` reads the whole 
    ```
    sudo ./mocmail restore /path/to/mocmail-20261221-033000Z.tar.gz
    ```
-   A fresh install has no people, so the restore asks nothing. It prints how many people and domains the mail server holds. Mail, calendars, contacts, extra addresses, passwords and your host password come back as they were.
+   A backup made before websites existed restores without them and says so. A fresh install has no people, so the restore asks nothing. It prints how many people and domains the mail server holds. Mail, calendars, contacts, extra addresses, passwords and your host password come back as they were.
 5. Run `sudo ./mocmail status` and check that the certificates become valid. They are requested again for the new server and can take a few minutes.
 
 `mocmail restore` refuses to replace a server that already has people on it, unless you type its hostname at the question. Before it replaces anything there, it makes a backup of that server. It also refuses a backup made for a different hostname.
@@ -129,6 +160,7 @@ sudo ./mocmail status
 - DNS: where the mail hostname and the webmail hostname point. Each should be this server's address. A warning about an IPv6 (AAAA) record is explained below.
 - Services: each one should say `running`. `roundcube` and `front` may take a minute after a start.
 - Certificates: port 993 on the mail hostname is for mail apps. Port 443 is for web pages, on the mail hostname and the webmail hostname. Each should say `valid until` a future date. `NOT VALID` or `no certificate` means the server could not get one yet. Check that ports 80 and 443 are open from the internet and that the hostname points at this server.
+- Disk: the size of the websites and of the backup folder.
 - Settings: the names of the settings in the secrets file. Values are never shown.
 
 ## No IPv6 records
