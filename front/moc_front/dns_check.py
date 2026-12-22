@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -118,6 +119,38 @@ def with_ipv6(hostnames: list[str]) -> list[str]:
     with ThreadPoolExecutor(max_workers=4) as pool:
         lookups = list(pool.map(_lookup, probes))
     return [p.name for p, found in zip(probes, lookups) if found]
+
+
+def a_records(name: str) -> list[str]:
+    """The IPv4 addresses published for a name. Empty when none."""
+    return sorted(_lookup(Expected("A", name, "", "", False)))
+
+
+WILDCARD_PURPOSE = "Lets each person's website work."
+
+
+def wildcard_row(domain: str, hostname: str) -> Checked:
+    """The *.<domain> record, found when a random name under the domain has
+    the same A records as the server's hostname."""
+    probe = f"moc-check-{secrets.token_hex(4)}.{domain}"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        server_f = pool.submit(a_records, hostname)
+        seen_f = pool.submit(a_records, probe)
+        server, seen = server_f.result(), seen_f.result()
+    exp = Expected(
+        "A", f"*.{domain}", ", ".join(server) or "this server's address",
+        WILDCARD_PURPOSE, False,
+    )
+    return Checked(exp, bool(server) and set(seen) == set(server), seen)
+
+
+def points_at_server(domain: str, hostname: str) -> bool:
+    """True when the domain's own A records are the server hostname's."""
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        own_f = pool.submit(a_records, domain)
+        server_f = pool.submit(a_records, hostname)
+        own, server = own_f.result(), server_f.result()
+    return bool(server) and set(own) == set(server)
 
 
 def domain_ready(checked: list[Checked], sender_status: DomainStatus | None) -> bool:

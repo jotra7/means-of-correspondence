@@ -15,7 +15,7 @@
   <span class="wordmark">Means of Correspondence</span>
   <nav aria-label="Main">
   {% if layout == 'host' %}
-    {% for path, label in [('/setup', 'Setup'), ('/setup/people', 'People'), ('/setup/domains', 'Domains'), ('/setup/sending', 'Sending')] %}
+    {% for path, label in [('/setup', 'Setup'), ('/setup/people', 'People'), ('/setup/domains', 'Domains'), ('/setup/sending', 'Sending'), ('/setup/websites', 'Websites')] %}
     <a href="{{ path }}"{% if section|default(title) == label %} aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   {% elif layout == 'account' %}

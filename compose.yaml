@@ -27,6 +27,8 @@ services:
       MOC_HOSTNAME: ${MOC_HOSTNAME:?set MOC_HOSTNAME}
       MOC_WEBMAIL_HOSTNAME: ${MOC_WEBMAIL_HOSTNAME:?set MOC_WEBMAIL_HOSTNAME}
       MOC_DEFAULT_DOMAIN: ${MOC_DEFAULT_DOMAIN:-}
+      # behind-proxy when another web server holds ports 80 and 443.
+      MOC_MODE: ${MOC_MODE:-}
       STALWART_URL: http://stalwart:8080
       MOC_DB: /data/front.sqlite3
       MOC_SITES: /sites

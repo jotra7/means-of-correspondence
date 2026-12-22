@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% set title = 'Websites' %}
+{% set layout = 'host' %}
+{% block content %}
+<h1>Websites</h1>
+<p>Each person can turn on one website at a name under a domain they have an address on.</p>
+{% for m in flash %}<p role="status">{{ m }}</p>{% endfor %}
+{% for m in errors %}<p class="error" role="alert">{{ m }}</p>{% endfor %}
+{% if proxy_line %}<p>{{ proxy_line }}</p>{% endif %}
+
+<h3>Builder</h3>
+{% if builder_on %}
+<p>On. Model: <code>{{ model }}</code></p>
+{% if key_line %}<p>{{ key_line }}</p>{% endif %}
+{% else %}
+<p>Off. With an OpenRouter key, people can build their website by writing what they want. Each request is paid from that key.</p>
+{% endif %}
+<form method="post" action="/setup/websites/key">
+<input type="hidden" name="token" value="{{ token }}">
+<label>OpenRouter key{% if key_saved %} (leave empty to keep the saved key){% endif %}
+<input name="key" type="password" autocomplete="off" value=""{% if not key_saved %} required{% endif %}></label>
+<p>In OpenRouter: Settings, API Keys. You can give the key its own spending limit there.</p>
+<label>Model
+<input name="model" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="200" value="{{ model_value }}"></label>
+<button type="submit">Save</button>
+</form>
+{% if key_saved %}
+<form method="post" action="/setup/websites/off" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+<button class="danger" type="submit">Turn off the builder</button>
+</form>
+<p>This removes the key. Websites stay as they are.</p>
+{% endif %}
+
+<h3>Spending limit</h3>
+<form method="post" action="/setup/websites/cap">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Dollars a month per person
+<input name="dollars" type="text" inputmode="decimal" autocomplete="off" value="{{ default_cap }}" required></label>
+<button type="submit">Save</button>
+</form>
+<p>You can set a different limit for one person on their page under People.</p>
+
+<h3>Sites</h3>
+{% if rows %}
+<table>
+<thead><tr><th>Person</th><th>Address</th><th>State</th><th>Builder this month</th><th></th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+<td data-label="Person"><div><a href="/setup/people/{{ r.person_id }}">{{ r.person }}</a></div></td>
+<td data-label="Address"><div>{% if r.serving %}<a href="https://{{ r.host }}/">{{ r.host }}</a>{% else %}{{ r.host }}{% endif %}</div></td>
+<td data-label="State"><div>{{ r.state }}</div></td>
+<td data-label="Builder this month"><div>${{ r.spent }} of ${{ r.cap }}</div></td>
+<td data-label=""><div>
+{% if r.allowed %}
+<form method="post" action="/setup/people/{{ r.person_id }}/site" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+<input type="hidden" name="back" value="websites">
+{% if r.offline %}
+<input type="hidden" name="action" value="online">
+<button class="quiet" type="submit">Put online</button>
+{% else %}
+<input type="hidden" name="action" value="offline">
+<button class="danger" type="submit">Take offline</button>
+{% endif %}
+</form>
+{% endif %}
+</div></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% else %}
+<p>Nobody has turned on a website yet.</p>
+{% endif %}
+<p>A website works once its domain has the <code>*</code> record shown on the domain's page.</p>
+<p><a href="/setup">Back to setup</a></p>
+{% endblock %}

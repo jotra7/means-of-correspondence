@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import secrets
 import time
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import ipaddress
 
+import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -450,6 +452,8 @@ def domain_page(
     )
     checked = dns_check.check(expected)
     ready = dns_check.domain_ready(checked, sender_status)
+    checked.append(dns_check.wildcard_row(name, MOC_HOSTNAME))
+    bare = bare_choice(st, name)
     ipv6 = dns_check.with_ipv6([MOC_HOSTNAME, MOC_WEBMAIL_HOSTNAME])
     # The arrival test needs only the MX record, so it is offered before sending
     # is set up too.
@@ -469,9 +473,36 @@ def domain_page(
         postmaster_missing=postmaster_missing,
         ipv6=ipv6,
         test=test,
+        bare=bare,
         notices=list(notices),
         errors=errors,
     )
+
+
+def bare_choice(st: Stalwart, name: str) -> dict:
+    """The bare domain choice on the domain page.
+
+    Offered only when the domain itself points at this server. The choice
+    holds the people whose site is on this domain and allowed.
+    """
+    current = sites.bare_owner(name)
+    offered = name not in (MOC_HOSTNAME, MOC_WEBMAIL_HOSTNAME) and \
+        dns_check.points_at_server(name, MOC_HOSTNAME)
+    choice = {"offered": offered, "current": current, "current_name": "", "people": []}
+    if not (offered or current):
+        return choice
+    try:
+        names = {p.id: p.name or p.address for p in st.people()}
+    except StalwartError:
+        names = {}
+    for site in sites.all_sites():
+        if site.domain == name and site.allowed:
+            choice["people"].append(
+                {"id": site.person_id, "label": f"{names.get(site.person_id, site.person_id)} ({site.name}.{site.domain})"}
+            )
+    if current:
+        choice["current_name"] = names.get(current, current)
+    return choice
 
 
 def domains_page(request: Request, status: int = 200, errors=(), value=""):
@@ -616,6 +647,37 @@ def domain_remove(request: Request, name: str, token: str = Form("")):
                 )
     request.session["flash"] = notes
     return RedirectResponse("/setup/domains", status_code=303)
+
+
+@app.post("/setup/domains/{name}/bare", response_class=HTMLResponse)
+def domain_bare(request: Request, name: str, person_id: str = Form(""), token: str = Form("")):
+    auth.require_host(request)
+    auth.check_form_token(request, token)
+    name = domain_or_404(name)
+    st = get_stalwart()
+    try:
+        if not st.domain_by_name(name):
+            raise HTTPException(status_code=404, detail="No such domain.")
+    except StalwartError:
+        raise HTTPException(status_code=502, detail=MSG_STALWART)
+    person_id = person_id.strip()
+    try:
+        if not person_id:
+            sites.set_bare_domain(name, None)
+            request.session["flash"] = [f"{name} shows no website."]
+            return RedirectResponse(f"/setup/domains/{name}", status_code=303)
+        if name in (MOC_HOSTNAME, MOC_WEBMAIL_HOSTNAME):
+            raise sites.SiteError("This domain is the server's own name.")
+        site = sites.get(person_id) if ID_RE.match(person_id) else None
+        if site is None or site.domain != name or not site.allowed:
+            raise sites.SiteError(f"Choose a person whose website is on {name}.")
+        if not dns_check.points_at_server(name, MOC_HOSTNAME):
+            raise sites.SiteError(f"{name} does not point at this server yet.")
+        sites.set_bare_domain(name, person_id)
+    except sites.SiteError as exc:
+        return domain_page(request, name, 400, errors=[str(exc)])
+    request.session["flash"] = [f"{name} now shows {site.name}.{site.domain}."]
+    return RedirectResponse(f"/setup/domains/{name}", status_code=303)
 
 
 # ---- people ------------------------------------------------------------------
@@ -804,7 +866,40 @@ def person_page(
         ),
         notices=list(notices),
         errors=list(errors),
+        **person_site_context(person),
     )
+
+
+def site_state_text(site) -> str:
+    if not site.allowed:
+        return "turned off"
+    if site.offline:
+        return "offline"
+    if site.live_version is None:
+        return "draft"
+    return "live"
+
+
+def person_site_context(person) -> dict:
+    """The Website block on the host's page for one person."""
+    site = sites.get(person.id)
+    own_cap = builder.own_cap_cents(person.id)
+    own_mb = sites.own_storage_mb(person.id) if site else None
+    context = {
+        "site": site,
+        "site_host": f"{site.name}.{site.domain}" if site else "",
+        "site_state": site_state_text(site) if site else "",
+        "site_allowed": sites.is_allowed(person.id),
+        "builder_on": builder.is_on(),
+        "spent": dollars(builder.spent_microdollars(person.id) / 1_000_000),
+        "cap": dollars(builder.cap_cents(person.id) / 100),
+        "default_cap": dollars(builder.default_cap_cents() / 100),
+        "own_cap": dollars(own_cap / 100) if own_cap is not None else "",
+        "default_mb": sites.DEFAULT_STORAGE_MB,
+        "own_mb": own_mb if own_mb is not None else "",
+        "usage_mb": round(sites.usage_bytes(person.id) / (1024 * 1024), 1) if site else 0,
+    }
+    return context
 
 
 @app.get("/setup/people", response_class=HTMLResponse)
@@ -949,7 +1044,7 @@ def person_addresses(
     except StalwartError:
         return person_page(request, person.id, 502, errors=[MSG_STALWART], extras_value=extras)
     # A site whose domain the person no longer has an address on goes offline.
-    kept = {person.address.rsplit("@", 1)[-1].lower()} | {d.lower() for _, _, d in extra}
+    kept = {a.rsplit("@", 1)[-1].lower() for a in [person.address, *(a for a, _, _ in extra)]}
     site = sites.get(person.id)
     if site is not None and site.domain not in kept and not site.offline:
         sites.set_offline(person.id, True)
@@ -983,6 +1078,103 @@ def person_limit(
     if problem:
         return person_page(request, person.id, 502, errors=[problem])
     request.session["flash"] = ["Daily limit saved."]
+    return RedirectResponse(f"/setup/people/{person.id}", status_code=303)
+
+
+MSG_DOLLARS = "Enter an amount in dollars from 0 to 1000, such as 2 or 2.50."
+DOLLARS_RE = re.compile(r"^\$?(\d{1,7})(?:\.(\d{1,2}))?$")
+MAX_CAP_CENTS = 100_000
+MAX_STORAGE_MB = 100_000
+
+
+def parse_dollars(raw: str) -> int | None:
+    """Cents for an amount such as "2" or "2.50", or None when it is not 0 to $1000."""
+    found = DOLLARS_RE.match(raw.strip())
+    if not found:
+        return None
+    cents = int(found.group(1)) * 100 + int((found.group(2) or "0").ljust(2, "0"))
+    return cents if cents <= MAX_CAP_CENTS else None
+
+
+@app.post("/setup/people/{person_id}/site", response_class=HTMLResponse)
+def person_site(
+    request: Request, person_id: str, action: str = Form(""), back: str = Form(""),
+    token: str = Form(""),
+):
+    auth.require_host(request)
+    auth.check_form_token(request, token)
+    person = person_or_404(get_stalwart(), person_id)
+    site = sites.get(person.id)
+    if action == "allow":
+        sites.set_allowed(person.id, True)
+        message = "Websites allowed."
+        if site is not None and site.offline:
+            message += " Their website stays offline until it is put online."
+    elif action == "forbid":
+        sites.set_allowed(person.id, False)
+        message = (
+            "Websites turned off for them. Their website is offline and keeps its files."
+            if site is not None
+            else "Websites turned off for them. They cannot turn a website on."
+        )
+    elif action in ("offline", "online"):
+        if site is None:
+            return person_page(request, person.id, 400, errors=["They have no website yet."])
+        if action == "online":
+            if not site.allowed:
+                return person_page(request, person.id, 400, errors=["Allow websites for them first."])
+            if site.domain not in person_domains(person):
+                return person_page(
+                    request, person.id, 400,
+                    errors=[f"They no longer have an address on {site.domain}. They need to choose another domain first."],
+                )
+        sites.set_offline(person.id, action == "offline")
+        message = (
+            "Their website is offline. Its files are kept."
+            if action == "offline"
+            else "Their website is online."
+        )
+    else:
+        raise HTTPException(status_code=400, detail="Unknown action.")
+    request.session["flash"] = [message]
+    if back == "websites":
+        return RedirectResponse("/setup/websites", status_code=303)
+    return RedirectResponse(f"/setup/people/{person.id}", status_code=303)
+
+
+@app.post("/setup/people/{person_id}/site/cap", response_class=HTMLResponse)
+def person_site_cap(request: Request, person_id: str, dollars: str = Form(""), token: str = Form("")):
+    auth.require_host(request)
+    auth.check_form_token(request, token)
+    person = person_or_404(get_stalwart(), person_id)
+    cents = None
+    if dollars.strip():
+        cents = parse_dollars(dollars)
+        if cents is None:
+            return person_page(request, person.id, 400, errors=[MSG_DOLLARS])
+    builder.set_cap(person.id, cents)
+    request.session["flash"] = ["Assistant spending limit saved."]
+    return RedirectResponse(f"/setup/people/{person.id}", status_code=303)
+
+
+@app.post("/setup/people/{person_id}/site/storage", response_class=HTMLResponse)
+def person_site_storage(request: Request, person_id: str, mb: str = Form(""), token: str = Form("")):
+    auth.require_host(request)
+    auth.check_form_token(request, token)
+    person = person_or_404(get_stalwart(), person_id)
+    if sites.get(person.id) is None:
+        return person_page(request, person.id, 400, errors=["They have no website yet."])
+    value = None
+    raw = mb.strip()
+    if raw:
+        if not (raw.isascii() and raw.isdigit()) or not 0 < int(raw) <= MAX_STORAGE_MB:
+            return person_page(
+                request, person.id, 400,
+                errors=[f"Enter a whole number of MB from 1 to {MAX_STORAGE_MB}."],
+            )
+        value = int(raw)
+    sites.set_storage_limit(person.id, value)
+    request.session["flash"] = ["Storage limit saved."]
     return RedirectResponse(f"/setup/people/{person.id}", status_code=303)
 
 
@@ -1022,6 +1214,143 @@ def person_delete(
         notes.append(f"Their daily limit may still be stored. {MSG_LIMIT_SAVE}")
     request.session["flash"] = notes
     return RedirectResponse("/setup/people", status_code=303)
+
+
+# ---- websites -------------------------------------------------------------------
+
+MOC_MODE = os.environ.get("MOC_MODE", "")
+MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}$")
+RESETS = {"daily": "a day", "weekly": "a week", "monthly": "a month"}
+MSG_PROXY_NAMES = (
+    "Websites need your web server to pass these names on. "
+    "Run sudo mocmail certificate for the lines to add."
+)
+SITE_CSP = (
+    "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+    "font-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+)
+
+
+def key_line() -> str:
+    """One line about the OpenRouter key's own limit. Calls OpenRouter."""
+    status = builder.key_status()
+    if status is None:
+        return "Could not reach OpenRouter."
+    limit, left = status.get("limit"), status.get("limit_remaining")
+    if limit is None:
+        return "OpenRouter key: no limit set"
+    try:
+        limit, left = float(limit), float(left if left is not None else limit)
+    except (TypeError, ValueError):
+        return "Could not reach OpenRouter."
+    reset = RESETS.get(status.get("limit_reset") or "", "")
+    return f"OpenRouter key limit: ${dollars(limit)}{' ' + reset if reset else ''}, ${dollars(left)} left"
+
+
+def proxy_check(rows: list[dict]) -> str:
+    """Behind another web server only: does a published site answer?"""
+    live = next((r["host"] for r in rows if r["serving"]), None)
+    if live is None:
+        return MSG_PROXY_NAMES
+    try:
+        resp = httpx.get(f"https://{live}/", timeout=5, follow_redirects=False)
+        ok = resp.headers.get("content-security-policy") == SITE_CSP
+    except httpx.HTTPError:
+        ok = False
+    if ok:
+        return f"{live} answers."
+    return f"{live} did not answer. {MSG_PROXY_NAMES}"
+
+
+def websites_page(request: Request, status: int = 200, errors=(), model_value: str | None = None):
+    store = auth.get_store()
+    key_saved = bool(store.get(builder.KEY_SETTING))
+    model = store.get(builder.MODEL_SETTING) or ""
+    try:
+        names = {p.id: p.name or p.address for p in get_stalwart().people()}
+    except StalwartError:
+        names = {}
+        errors = [*errors, "Could not read people from the mail server."]
+    totals = builder.month_totals()
+    rows = []
+    for site in sites.all_sites():
+        rows.append({
+            "person_id": site.person_id,
+            "person": names.get(site.person_id, site.person_id),
+            "host": f"{site.name}.{site.domain}",
+            "state": site_state_text(site),
+            "serving": site.live_version is not None and not site.offline and site.allowed,
+            "offline": site.offline,
+            "allowed": site.allowed,
+            "spent": dollars(totals.get(site.person_id, 0) / 1_000_000),
+            "cap": dollars(builder.cap_cents(site.person_id) / 100),
+        })
+    return page(
+        request,
+        "websites.html",
+        status=status,
+        builder_on=builder.is_on(),
+        key_saved=key_saved,
+        model=model,
+        model_value=model_value if model_value is not None else (model or builder.DEFAULT_MODEL),
+        key_line=key_line() if key_saved else "",
+        default_cap=dollars(builder.default_cap_cents() / 100),
+        rows=rows,
+        proxy_line=proxy_check(rows) if MOC_MODE == "behind-proxy" else "",
+        errors=list(errors),
+    )
+
+
+@app.get("/setup/websites", response_class=HTMLResponse)
+def websites(request: Request):
+    auth.require_host(request)
+    return websites_page(request)
+
+
+@app.post("/setup/websites/key", response_class=HTMLResponse)
+def websites_key(request: Request, key: str = Form(""), model: str = Form(""), token: str = Form("")):
+    auth.require_host(request)
+    auth.check_form_token(request, token)
+    store = auth.get_store()
+    key, model = key.strip(), model.strip() or builder.DEFAULT_MODEL
+    if not MODEL_RE.match(model):
+        return websites_page(
+            request, 400, errors=[f"Enter a model name such as {builder.DEFAULT_MODEL}."],
+            model_value=model[:200],
+        )
+    if key:
+        if len(key) > 300 or any(c.isspace() for c in key) or not key.isascii():
+            return websites_page(
+                request, 400, errors=["That does not look like an OpenRouter key."],
+                model_value=model,
+            )
+        store.set(builder.KEY_SETTING, key)
+    elif not store.get(builder.KEY_SETTING):
+        return websites_page(request, 400, errors=["Paste an OpenRouter key."], model_value=model)
+    store.set(builder.MODEL_SETTING, model)
+    request.session["flash"] = ["Key saved." if key else "Model saved."]
+    return RedirectResponse("/setup/websites", status_code=303)
+
+
+@app.post("/setup/websites/cap", response_class=HTMLResponse)
+def websites_cap(request: Request, dollars: str = Form(""), token: str = Form("")):
+    auth.require_host(request)
+    auth.check_form_token(request, token)
+    cents = parse_dollars(dollars)
+    if cents is None:
+        return websites_page(request, 400, errors=[MSG_DOLLARS])
+    auth.get_store().set(builder.CAP_SETTING, str(cents))
+    request.session["flash"] = ["Spending limit saved."]
+    return RedirectResponse("/setup/websites", status_code=303)
+
+
+@app.post("/setup/websites/off", response_class=HTMLResponse)
+def websites_off(request: Request, token: str = Form("")):
+    auth.require_host(request)
+    auth.check_form_token(request, token)
+    auth.get_store().delete(builder.KEY_SETTING)
+    request.session["flash"] = ["The builder is off. The key is removed."]
+    return RedirectResponse("/setup/websites", status_code=303)
 
 
 # ---- blocked addresses ---------------------------------------------------------
@@ -1389,6 +1718,9 @@ def site_context(person) -> dict:
         "cap": "0.00",
     }
     if site is None:
+        if not sites.is_allowed(person.id):
+            # The host turned websites off before the person had one.
+            context["site"] = sites.Site(person.id, "", "", None, True, "", False)
         return context
     context["builder_on"] = site.allowed and builder.is_on()
     if context["builder_on"]:
@@ -1674,7 +2006,7 @@ def me_unshare(
 
 # ---- website -------------------------------------------------------------------
 
-MSG_SITE_OFF = "Your host has turned websites off for you."
+MSG_SITE_OFF = sites.MSG_FORBIDDEN
 MSG_SITE_LOST_DOMAIN = (
     "Choose a domain you have an address on before you put your website online."
 )

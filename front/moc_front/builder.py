@@ -257,6 +257,20 @@ def _default_cap() -> int:
         return DEFAULT_CAP_CENTS
 
 
+def default_cap_cents() -> int:
+    """The server's monthly cap per person, in cents."""
+    return _default_cap()
+
+
+def own_cap_cents(person_id: str) -> int | None:
+    """The cap the host set for this person only, or None for the default."""
+    with _db() as db:
+        row = db.execute(
+            "SELECT cents FROM builder_caps WHERE person_id=?", (person_id,)
+        ).fetchone()
+    return int(row[0]) if row and row[0] is not None else None
+
+
 def cap_cents(person_id: str) -> int:
     with _db() as db:
         row = db.execute(
@@ -478,8 +492,11 @@ def start_run(person_id: str, display_name: str, text: str) -> None:
     if not is_on():
         raise BuilderError(MSG_OFF)
     try:
-        if sites.get(person_id) is None:
+        site = sites.get(person_id)
+        if site is None:
             raise BuilderError(MSG_NO_SITE)
+        if not site.allowed:
+            raise BuilderError(sites.MSG_FORBIDDEN)
     except SiteError as err:
         raise BuilderError(str(err)) from None
     text = (text or "").strip()

@@ -51,6 +51,55 @@
 <button type="submit">Save</button>
 </form>
 
+<h3>Website</h3>
+{% if site %}
+<p>{% if site_state == "live" %}<a href="https://{{ site_host }}/">{{ site_host }}</a>{% else %}{{ site_host }}{% endif %} ({{ site_state }})</p>
+{% if site.allowed %}
+<form method="post" action="/setup/people/{{ person.id }}/site" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+{% if site.offline %}
+<input type="hidden" name="action" value="online">
+<button class="quiet" type="submit">Put online</button>
+{% else %}
+<input type="hidden" name="action" value="offline">
+<button class="danger" type="submit">Take offline</button>
+{% endif %}
+</form>
+{% endif %}
+{% elif site_allowed %}
+<p>No website yet.</p>
+{% endif %}
+{% if not site_allowed %}<p>Websites are turned off for them.</p>{% endif %}
+<form method="post" action="/setup/people/{{ person.id }}/site" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+{% if site_allowed %}
+<input type="hidden" name="action" value="forbid">
+<button class="danger" type="submit">Stop websites</button>
+{% else %}
+<input type="hidden" name="action" value="allow">
+<button type="submit">Allow websites</button>
+{% endif %}
+</form>
+{% if site and site_allowed %}<p>Stop websites takes their website offline and keeps its files.</p>{% endif %}
+{% if builder_on %}
+<p>Builder: ${{ spent }} of ${{ cap }} used this month</p>
+{% endif %}
+<form method="post" action="/setup/people/{{ person.id }}/site/cap">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Builder spending limit, dollars a month (leave empty for the default, ${{ default_cap }})
+<input name="dollars" type="text" inputmode="decimal" autocomplete="off" value="{{ own_cap }}"></label>
+<button type="submit">Save</button>
+</form>
+{% if site %}
+<p>{{ usage_mb }} MB used</p>
+<form method="post" action="/setup/people/{{ person.id }}/site/storage">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Storage, MB (leave empty for the default, {{ default_mb }})
+<input name="mb" type="number" min="1" max="100000" value="{{ own_mb }}"></label>
+<button type="submit">Save</button>
+</form>
+{% endif %}
+
 <h3 class="danger">Delete</h3>
 <p>This deletes the mailbox and every message in it.</p>
 <form method="post" action="/setup/people/{{ person.id }}/delete">

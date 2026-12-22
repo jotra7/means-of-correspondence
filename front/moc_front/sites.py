@@ -78,6 +78,9 @@ class SiteError(Exception):
     """The message is page text for the person."""
 
 
+MSG_FORBIDDEN = "Your host has turned websites off for you."
+
+
 @dataclasses.dataclass
 class Site:
     person_id: str
@@ -109,19 +112,46 @@ def _site(row) -> Site:
     return Site(row[0], row[1], row[2], row[3], bool(row[4]), row[5], bool(row[6]))
 
 
+# A row with no name is not a site: the host stopped a person from turning a
+# website on before they had one. get() and every list skip it.
+
+
 def get(person_id: str) -> Site | None:
     _check_person(person_id)
     with _db() as db:
         row = db.execute(
-            f"SELECT {_COLUMNS} FROM sites WHERE person_id=?", (person_id,)
+            f"SELECT {_COLUMNS} FROM sites WHERE person_id=? AND name IS NOT NULL",
+            (person_id,),
         ).fetchone()
     return _site(row) if row else None
 
 
+def is_allowed(person_id: str) -> bool:
+    """False when the host turned websites off for this person, site or not."""
+    _check_person(person_id)
+    with _db() as db:
+        row = db.execute(
+            "SELECT allowed FROM sites WHERE person_id=?", (person_id,)
+        ).fetchone()
+    return row is None or bool(row[0])
+
+
 def _all_sites() -> list[Site]:
     with _db() as db:
-        rows = db.execute(f"SELECT {_COLUMNS} FROM sites").fetchall()
+        rows = db.execute(
+            f"SELECT {_COLUMNS} FROM sites WHERE name IS NOT NULL"
+        ).fetchall()
     return [_site(r) for r in rows]
+
+
+def all_sites() -> list[Site]:
+    """Every person's site, by host name."""
+    return sorted(_all_sites(), key=lambda s: (s.domain, s.name))
+
+
+def bare_owner(domain: str) -> str | None:
+    """The person whose site shows on the bare domain, or None."""
+    return dict(_bare_rows()).get(domain)
 
 
 def _bare_rows() -> list[tuple[str, str]]:
@@ -328,7 +358,7 @@ def host_allowed(hostname: str) -> bool:
     with _db() as db:
         row = db.execute(
             "SELECT 1 FROM bare_domains b JOIN sites s ON s.person_id=b.person_id "
-            "WHERE b.domain=? AND s.allowed=1",
+            "WHERE b.domain=? AND s.allowed=1 AND s.name IS NOT NULL",
             (hostname,),
         ).fetchone()
         if row:
@@ -370,6 +400,8 @@ def turn_on(
     with _lock:
         if get(person_id) is not None:
             raise SiteError("You already have a website.")
+        if not is_allowed(person_id):
+            raise SiteError(MSG_FORBIDDEN)
         _check_domain(domain, person_domains)
         check_name(name, domain, person_id, mail_domains)
         person = _person_dir(person_id)
@@ -379,11 +411,18 @@ def turn_on(
         token = secrets.token_urlsafe(24)
         try:
             with _db() as db:
-                db.execute(
-                    "INSERT INTO sites (person_id, name, domain, live_version, "
-                    "offline, preview_token, allowed) VALUES (?, ?, ?, NULL, 0, ?, 1)",
-                    (person_id, name, domain, token),
-                )
+                # A nameless row (left by the host) is filled in, never doubled.
+                filled = db.execute(
+                    "UPDATE sites SET name=?, domain=?, live_version=NULL, offline=0, "
+                    "preview_token=? WHERE person_id=? AND name IS NULL AND allowed=1",
+                    (name, domain, token, person_id),
+                ).rowcount
+                if not filled:
+                    db.execute(
+                        "INSERT INTO sites (person_id, name, domain, live_version, "
+                        "offline, preview_token, allowed) VALUES (?, ?, ?, NULL, 0, ?, 1)",
+                        (person_id, name, domain, token),
+                    )
         except sqlite3.IntegrityError:
             raise SiteError("That name is already taken. Choose another.") from None
         site = get(person_id)
@@ -431,9 +470,28 @@ def set_offline(person_id: str, offline: bool) -> None:
 
 
 def set_allowed(person_id: str, allowed: bool) -> None:
-    """Host only. Not allowed also takes the site offline."""
+    """Host only. Not allowed also takes the site offline.
+
+    Works before the person has a site: not allowed then stores a row with
+    no name, which turn_on refuses; allowed again removes that row.
+    """
     with _lock:
-        site = _require(person_id)
+        site = get(person_id)
+        if site is None:
+            with _db() as db:
+                if allowed:
+                    db.execute(
+                        "DELETE FROM sites WHERE person_id=? AND name IS NULL",
+                        (person_id,),
+                    )
+                else:
+                    db.execute(
+                        "INSERT INTO sites (person_id, name, domain, live_version, "
+                        "offline, preview_token, allowed) VALUES (?, NULL, NULL, NULL, 1, NULL, 0) "
+                        "ON CONFLICT(person_id) DO UPDATE SET allowed=0, offline=1",
+                        (person_id,),
+                    )
+            return
         offline = site.offline or not allowed
         with _db() as db:
             db.execute(
@@ -522,6 +580,16 @@ def storage_limit(person_id: str) -> int:
         ).fetchone()
     mb = row[0] if row and row[0] is not None else DEFAULT_STORAGE_MB
     return int(mb) * 1024 * 1024
+
+
+def own_storage_mb(person_id: str) -> int | None:
+    """The limit the host set for this person only, or None for the default."""
+    _check_person(person_id)
+    with _db() as db:
+        row = db.execute(
+            "SELECT storage_mb FROM sites WHERE person_id=?", (person_id,)
+        ).fetchone()
+    return int(row[0]) if row and row[0] is not None else None
 
 
 def set_storage_limit(person_id: str, mb: int | None) -> None:

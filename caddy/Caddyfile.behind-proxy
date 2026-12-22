@@ -127,6 +127,10 @@ http://{$MOC_HOSTNAME}:8480 {
 		handle {
 			header X-Frame-Options DENY
 			header Content-Security-Policy "frame-ancestors 'none'"
+			# Uploads stop at 60 MB here, also when the body has no length.
+			request_body {
+				max_size 60MB
+			}
 			reverse_proxy front:8000 {
 				# For a trusted request Caddy would add the web server's address
 				# after the visitor's. Every service here gets the visitor's only.

@@ -40,6 +40,21 @@
 <button type="submit">Check again</button>
 </form>
 
+{% if bare.offered or bare.current %}
+<h3>Website on {{ domain_name }}</h3>
+{% if bare.current %}<p>{{ domain_name }} shows the website of {{ bare.current_name }}.</p>{% endif %}
+<form method="post" action="/setup/domains/{{ domain_name }}/bare">
+<input type="hidden" name="token" value="{{ token }}">
+<label>Person
+<select name="person_id">
+<option value=""{% if not bare.current %} selected{% endif %}>Nobody</option>
+{% if bare.offered %}{% for p in bare.people %}<option value="{{ p.id }}"{% if p.id == bare.current %} selected{% endif %}>{{ p.label }}</option>{% endfor %}{% endif %}
+</select></label>
+<button type="submit">Show on {{ domain_name }}</button>
+</form>
+{% if bare.offered and not bare.people %}<p>Nobody has a website on {{ domain_name }} yet.</p>{% endif %}
+{% endif %}
+
 {% if ready %}
 <h3>Ready</h3>
 <p>Mail can arrive and leave for {{ domain_name }}.</p>
