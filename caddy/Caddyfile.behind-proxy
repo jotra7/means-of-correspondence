@@ -39,6 +39,30 @@
 	request_header -X-Moc-Proxy-Secret
 }
 
+(site_serve) {
+	# A folder address without the last slash (/about) goes to /about/ when
+	# the folder has an index.html.
+	@folder {
+		not path */
+		not path_regexp \.(html|css|png|jpg|jpeg|gif|webp|svg|ico|woff2|txt)$
+		file {
+			try_files {path}/index.html
+		}
+	}
+	redir @folder {http.request.orig_uri.path}/ 308
+
+	# Only these file types, or a folder (served as its index.html).
+	@notserved {
+		not path */
+		not path_regexp \.(html|css|png|jpg|jpeg|gif|webp|svg|ico|woff2|txt)$
+	}
+	respond @notserved "Not found." 404
+
+	file_server {
+		index index.html
+	}
+}
+
 (site_files) {
 	# Personal sites. Only a single safe name matches (no upper case, no dots
 	# at the ends, no slash), so a Host header cannot reach outside
@@ -50,27 +74,14 @@
 		header X-Content-Type-Options nosniff
 		header Referrer-Policy no-referrer
 
-		# Only these file types, or a folder (served as its index.html).
-		@notserved {
-			not path */
-			not path_regexp \.(html|css|png|jpg|jpeg|gif|webp|svg|ico|woff2|txt)$
-		}
-		handle @notserved {
-			respond "Not found." 404
-		}
-
 		# Preview links: the first part of the path is the token.
 		handle_path /.draft/* {
 			root * /sites/previews
-			file_server {
-				index index.html
-			}
+			import site_serve
 		}
 		handle {
 			root * /sites/hosts/{http.request.host}
-			file_server {
-				index index.html
-			}
+			import site_serve
 		}
 	}
 	handle {
@@ -80,10 +91,17 @@
 
 # Any other name: sites. The web server holds the certificates and passes
 # every name here. The check route is answered without the secret: it
-# reveals only names already in public certificate logs.
+# reveals only names already in public certificate logs. It answers only a
+# request with no secret header: the web server's own certificate checks
+# carry none, and visitor requests it passes on always carry one, so a
+# visitor cannot reach the check through the web server.
 http://:8480 {
 	route {
-		handle /moc-site-check {
+		@site_check {
+			path /moc-site-check
+			not header X-Moc-Proxy-Secret *
+		}
+		handle @site_check {
 			rewrite * /internal/sites/allowed?{query}
 			reverse_proxy front:8000 {
 				# The front only trusts Caddy's own address for this route.
