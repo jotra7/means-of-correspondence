@@ -40,6 +40,25 @@ class Store:
                 "CREATE TABLE IF NOT EXISTS member_links (link_hash TEXT PRIMARY KEY, "
                 "person_id TEXT NOT NULL, expires_at INTEGER NOT NULL)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS sites (person_id TEXT PRIMARY KEY, "
+                "name TEXT, domain TEXT, live_version INTEGER, "
+                "offline INTEGER DEFAULT 0, preview_token TEXT, "
+                "allowed INTEGER DEFAULT 1, storage_mb INTEGER)"
+            )
+            db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS sites_name_domain "
+                "ON sites (name, domain)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS site_versions (person_id TEXT, "
+                "version INTEGER, published_at INTEGER, "
+                "PRIMARY KEY (person_id, version))"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS bare_domains "
+                "(domain TEXT PRIMARY KEY, person_id TEXT)"
+            )
 
     def new_link(self, person_id: str, lifetime: int) -> str:
         link = secrets.token_urlsafe(32)

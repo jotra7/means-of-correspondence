@@ -29,8 +29,10 @@ services:
       MOC_DEFAULT_DOMAIN: ${MOC_DEFAULT_DOMAIN:-}
       STALWART_URL: http://stalwart:8080
       MOC_DB: /data/front.sqlite3
+      MOC_SITES: /sites
     volumes:
       - front-data:/data
+      - sites:/sites
     depends_on: [stalwart]
     networks:
       moc:
@@ -49,6 +51,7 @@ services:
     environment: *front-environment
     volumes:
       - front-data:/data
+      - sites:/sites
     depends_on: [stalwart]
     networks: [moc]
 
@@ -100,5 +103,6 @@ volumes:
   stalwart-data:
   stalwart-etc:
   front-data:
+  sites:
   roundcube-data:
   caddy-data:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import secrets
 import time
@@ -18,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import apple_profile, arrival, auth, dns_check, notices, sender, sso
+from . import apple_profile, arrival, auth, dns_check, notices, sender, sites, sso
 from .config import (
     MOC_HOSTNAME,
     MOC_POSTMASTER_SECRET,
@@ -50,6 +51,10 @@ if not MOC_SECRET_KEY:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Run the delivery failure checker while the front is up."""
+    try:
+        sites.rebuild_links()
+    except OSError as err:
+        logging.getLogger(__name__).warning("Website links not rebuilt: %s", err)
     task = asyncio.create_task(notices.run_forever())
     cleanup = asyncio.create_task(sso.discard_expired())
     try:

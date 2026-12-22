@@ -2,7 +2,7 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
-RUN useradd --system --create-home --uid 10001 moc && mkdir /data && chown moc /data
+RUN useradd --system --create-home --uid 10001 moc && mkdir /data /sites && chown moc /data /sites
 
 WORKDIR /app
 COPY requirements.txt .

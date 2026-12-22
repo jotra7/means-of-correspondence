@@ -1,0 +1,647 @@
+"""Personal websites: folders, names, versions and links.
+
+Layout in the sites volume:
+
+    people/<person-id>/draft/      files being edited
+    people/<person-id>/uploads/    photos the person uploaded
+    people/<person-id>/versions/<n>/   each published version
+    hosts/<name>.<domain>          -> ../people/<person-id>/versions/<n>
+    hosts/<domain>                 -> same, for a bare domain
+    previews/<token>               -> ../people/<person-id>/draft
+
+The web server reads only hosts/ and previews/. A link under hosts/ exists
+only while the site is published, not offline and allowed. Every change to a
+link writes a new link next to it and renames it over the old one, so a
+visitor never meets a missing site halfway through a change.
+
+All functions take the person ID (Stalwart's account ID). No path is built
+from a name typed by a person.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import filecmp
+import html
+import logging
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import stat
+import threading
+import time
+from pathlib import Path
+from typing import Literal
+
+from . import auth
+from .config import MOC_HOSTNAME, MOC_WEBMAIL_HOSTNAME
+
+log = logging.getLogger(__name__)
+
+SITES_ROOT = Path(os.environ.get("MOC_SITES", "/sites"))
+
+KEEP_VERSIONS = 20
+DEFAULT_STORAGE_MB = 50
+
+
+def _first_label(hostname: str | None) -> set[str]:
+    return {hostname.partition(".")[0].lower()} if hostname else set()
+
+
+RESERVED: frozenset[str] = frozenset(
+    {"mail", "webmail", "www", "autoconfig", "autodiscover", "mta-sts", "_dmarc"}
+    | _first_label(MOC_HOSTNAME)
+    | _first_label(MOC_WEBMAIL_HOSTNAME)
+)
+NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$")
+# Lower-case letters, digits, "-", "_", "." and "/". No ".." anywhere, no part
+# starting with a dot, at most 4 folder levels (5 parts).
+PATH_RE = re.compile(
+    r"^(?!.*\.\.)[a-z0-9_-][a-z0-9._-]*(?:/[a-z0-9_-][a-z0-9._-]*){0,4}$"
+)
+SERVED_TYPES: frozenset[str] = frozenset(
+    {".html", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico",
+     ".woff2", ".txt"}
+)
+_PERSON_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_DOMAIN_RE = re.compile(rf"^(?:{_LABEL}\.)+{_LABEL}$")
+
+# One writer at a time. Sites change rarely and each change is short.
+_lock = threading.RLock()
+
+
+class SiteError(Exception):
+    """The message is page text for the person."""
+
+
+@dataclasses.dataclass
+class Site:
+    person_id: str
+    name: str
+    domain: str
+    live_version: int | None
+    offline: bool
+    preview_token: str
+    allowed: bool
+
+
+# ---------------------------------------------------------------- database
+
+
+@contextlib.contextmanager
+def _db():
+    db = auth.get_store()._connect()
+    try:
+        with db:
+            yield db
+    finally:
+        db.close()
+
+
+_COLUMNS = "person_id, name, domain, live_version, offline, preview_token, allowed"
+
+
+def _site(row) -> Site:
+    return Site(row[0], row[1], row[2], row[3], bool(row[4]), row[5], bool(row[6]))
+
+
+def get(person_id: str) -> Site | None:
+    _check_person(person_id)
+    with _db() as db:
+        row = db.execute(
+            f"SELECT {_COLUMNS} FROM sites WHERE person_id=?", (person_id,)
+        ).fetchone()
+    return _site(row) if row else None
+
+
+def _all_sites() -> list[Site]:
+    with _db() as db:
+        rows = db.execute(f"SELECT {_COLUMNS} FROM sites").fetchall()
+    return [_site(r) for r in rows]
+
+
+def _bare_rows() -> list[tuple[str, str]]:
+    with _db() as db:
+        return db.execute("SELECT domain, person_id FROM bare_domains").fetchall()
+
+
+# ------------------------------------------------------------------- paths
+
+
+def _check_person(person_id: str) -> None:
+    if not isinstance(person_id, str) or not _PERSON_RE.match(person_id):
+        raise SiteError("That person was not found.")
+
+
+def _person_dir(person_id: str) -> Path:
+    _check_person(person_id)
+    return SITES_ROOT / "people" / person_id
+
+
+def _version_dir(person_id: str, version: int) -> Path:
+    return _person_dir(person_id) / "versions" / str(int(version))
+
+
+def safe_path(person_id: str, area: Literal["draft", "uploads"], rel: str) -> Path:
+    """Return the path of a file in a person's draft or uploads folder."""
+    if area not in ("draft", "uploads"):
+        raise SiteError("That folder does not exist.")
+    if (
+        not isinstance(rel, str)
+        or len(rel) > 200
+        or not PATH_RE.match(rel)
+    ):
+        raise SiteError(
+            "File names use lower-case letters, digits, - _ and ., "
+            "with at most 4 folders."
+        )
+    base = _person_dir(person_id) / area
+    path = base / rel
+    # Refuse a path that leaves the folder through a link that is already there.
+    real_base = os.path.realpath(base)
+    real_path = os.path.realpath(path)
+    if os.path.commonpath([real_base, real_path]) != real_base:
+        raise SiteError("That file name is not allowed.")
+    return path
+
+
+# ------------------------------------------------------------------- links
+
+
+def _replace_link(link: Path, target: str) -> None:
+    """Point link at target (a relative path) without a moment of absence."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    tmp = link.with_name(f"{link.name}.tmp-{secrets.token_hex(6)}")
+    os.symlink(target, tmp)
+    try:
+        os.replace(tmp, link)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def _remove_link(link: Path) -> None:
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(link)
+
+
+def _serving(site: Site) -> bool:
+    return site.live_version is not None and not site.offline and site.allowed
+
+
+def _host_target(site: Site) -> str:
+    return f"../people/{site.person_id}/versions/{site.live_version}"
+
+
+def _host_link(site: Site) -> Path:
+    return SITES_ROOT / "hosts" / f"{site.name}.{site.domain}"
+
+
+def _preview_link(token: str) -> Path:
+    return SITES_ROOT / "previews" / token
+
+
+def _sync_site(site: Site) -> None:
+    """Make the links under hosts/ for this person's site match the database."""
+    link = _host_link(site)
+    if _serving(site):
+        _replace_link(link, _host_target(site))
+    else:
+        _remove_link(link)
+    _replace_link(_preview_link(site.preview_token), f"../people/{site.person_id}/draft")
+    for domain, owner in _bare_rows():
+        if owner == site.person_id:
+            _sync_bare(domain)
+
+
+def _sync_bare(domain: str) -> None:
+    link = SITES_ROOT / "hosts" / domain
+    owner = dict(_bare_rows()).get(domain)
+    site = get(owner) if owner else None
+    if site is not None and _serving(site):
+        _replace_link(link, _host_target(site))
+    else:
+        _remove_link(link)
+
+
+def rebuild_links() -> None:
+    """Remake every link under hosts/ and previews/ from the database."""
+    for sub in ("people", "hosts", "previews"):
+        (SITES_ROOT / sub).mkdir(parents=True, exist_ok=True)
+    with _lock:
+        hosts: dict[str, str] = {}
+        previews: dict[str, str] = {}
+        sites = {s.person_id: s for s in _all_sites()}
+        for site in sites.values():
+            previews[site.preview_token] = f"../people/{site.person_id}/draft"
+            if _serving(site):
+                hosts[f"{site.name}.{site.domain}"] = _host_target(site)
+        for domain, owner in _bare_rows():
+            site = sites.get(owner)
+            if site is not None and _serving(site):
+                hosts[domain] = _host_target(site)
+        # Write first, then delete what is stale, so nothing a visitor can
+        # reach goes missing in between.
+        for name, target in hosts.items():
+            _replace_link(SITES_ROOT / "hosts" / name, target)
+        for token, target in previews.items():
+            _replace_link(SITES_ROOT / "previews" / token, target)
+        for sub, wanted in (("hosts", hosts), ("previews", previews)):
+            for entry in (SITES_ROOT / sub).iterdir():
+                if entry.name not in wanted:
+                    _remove_link(entry)
+        for leftover in (SITES_ROOT / "people").glob("*/.building-*"):
+            shutil.rmtree(leftover, ignore_errors=True)
+
+
+# ------------------------------------------------------------------- names
+
+
+def _check_domain(domain: str, person_domains: list[str]) -> None:
+    if (
+        not isinstance(domain, str)
+        or not _DOMAIN_RE.match(domain)
+        or domain not in person_domains
+    ):
+        raise SiteError("Choose one of the domains you have an address on.")
+
+
+def check_name(name: str, domain: str, person_id: str) -> None:
+    """Raise SiteError when the name is bad, reserved or taken on the domain."""
+    if not isinstance(name, str) or not NAME_RE.match(name):
+        raise SiteError(
+            "A site name uses lower-case letters, digits and -, "
+            "1 to 40 characters, and does not start or end with -."
+        )
+    if name in RESERVED:
+        raise SiteError("That name is reserved. Choose another.")
+    with _db() as db:
+        row = db.execute(
+            "SELECT person_id FROM sites WHERE name=? AND domain=?", (name, domain)
+        ).fetchone()
+    if row and row[0] != person_id:
+        raise SiteError("That name is already taken. Choose another.")
+
+
+def host_allowed(hostname: str) -> bool:
+    """True for a site name a person turned on, or a bare domain the host chose.
+
+    Nothing is lower-cased here: a host name that is not already lower case
+    gets no certificate.
+    """
+    if (
+        not isinstance(hostname, str)
+        or len(hostname) > 253
+        or not _DOMAIN_RE.match(hostname)
+    ):
+        return False
+    with _db() as db:
+        row = db.execute(
+            "SELECT 1 FROM bare_domains b JOIN sites s ON s.person_id=b.person_id "
+            "WHERE b.domain=? AND s.allowed=1",
+            (hostname,),
+        ).fetchone()
+        if row:
+            return True
+        name, _, domain = hostname.partition(".")
+        row = db.execute(
+            "SELECT 1 FROM sites WHERE name=? AND domain=? AND allowed=1",
+            (name, domain),
+        ).fetchone()
+    return row is not None
+
+
+# ---------------------------------------------------------------- site life
+
+_STARTER_CSS = """\
+body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.5; }
+"""
+
+
+def _write_starter(person_id: str, display_name: str) -> None:
+    draft = _person_dir(person_id) / "draft"
+    heading = html.escape(display_name.strip() or "My site")
+    (draft / "index.html").write_text(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
+        "<meta charset=\"utf-8\">\n"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+        f"<title>{heading}</title>\n"
+        "<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n"
+        f"<h1>{heading}</h1>\n<p>This site is being built.</p>\n</body>\n</html>\n",
+        encoding="utf-8",
+    )
+    (draft / "style.css").write_text(_STARTER_CSS, encoding="utf-8")
+
+
+def turn_on(
+    person_id: str, name: str, domain: str, display_name: str,
+    person_domains: list[str],
+) -> Site:
+    with _lock:
+        if get(person_id) is not None:
+            raise SiteError("You already have a website.")
+        _check_domain(domain, person_domains)
+        check_name(name, domain, person_id)
+        person = _person_dir(person_id)
+        for sub in ("draft", "uploads", "versions"):
+            (person / sub).mkdir(parents=True, exist_ok=True)
+        _write_starter(person_id, display_name)
+        token = secrets.token_urlsafe(24)
+        try:
+            with _db() as db:
+                db.execute(
+                    "INSERT INTO sites (person_id, name, domain, live_version, "
+                    "offline, preview_token, allowed) VALUES (?, ?, ?, NULL, 0, ?, 1)",
+                    (person_id, name, domain, token),
+                )
+        except sqlite3.IntegrityError:
+            raise SiteError("That name is already taken. Choose another.") from None
+        site = get(person_id)
+        _sync_site(site)
+        return site
+
+
+def rename(
+    person_id: str, name: str, domain: str, person_domains: list[str]
+) -> Site:
+    with _lock:
+        old = get(person_id)
+        if old is None:
+            raise SiteError("You have no website yet.")
+        _check_domain(domain, person_domains)
+        if (name, domain) == (old.name, old.domain):
+            return old
+        check_name(name, domain, person_id)
+        token = secrets.token_urlsafe(24)
+        try:
+            with _db() as db:
+                db.execute(
+                    "UPDATE sites SET name=?, domain=?, preview_token=? WHERE person_id=?",
+                    (name, domain, token, person_id),
+                )
+        except sqlite3.IntegrityError:
+            raise SiteError("That name is already taken. Choose another.") from None
+        new = get(person_id)
+        _sync_site(new)  # new links first
+        _remove_link(_host_link(old))
+        _remove_link(_preview_link(old.preview_token))
+        return new
+
+
+def set_offline(person_id: str, offline: bool) -> None:
+    with _lock:
+        site = _require(person_id)
+        with _db() as db:
+            db.execute(
+                "UPDATE sites SET offline=? WHERE person_id=?",
+                (1 if offline else 0, person_id),
+            )
+        _sync_site(dataclasses.replace(site, offline=bool(offline)))
+
+
+def set_allowed(person_id: str, allowed: bool) -> None:
+    """Host only. Not allowed also takes the site offline."""
+    with _lock:
+        site = _require(person_id)
+        offline = site.offline or not allowed
+        with _db() as db:
+            db.execute(
+                "UPDATE sites SET allowed=?, offline=? WHERE person_id=?",
+                (1 if allowed else 0, 1 if offline else 0, person_id),
+            )
+        _sync_site(dataclasses.replace(site, allowed=bool(allowed), offline=offline))
+
+
+def set_bare_domain(domain: str, person_id: str | None) -> None:
+    if not isinstance(domain, str) or not _DOMAIN_RE.match(domain):
+        raise SiteError("That domain is not valid.")
+    with _lock:
+        with _db() as db:
+            if person_id is None:
+                db.execute("DELETE FROM bare_domains WHERE domain=?", (domain,))
+            else:
+                _check_person(person_id)
+                db.execute(
+                    "INSERT INTO bare_domains (domain, person_id) VALUES (?, ?) "
+                    "ON CONFLICT(domain) DO UPDATE SET person_id=excluded.person_id",
+                    (domain, person_id),
+                )
+        _sync_bare(domain)
+
+
+def remove(person_id: str) -> None:
+    """Delete a person's site and files. The host calls this when deleting a person."""
+    with _lock:
+        site = get(person_id)
+        if site is not None:
+            _remove_link(_host_link(site))
+            _remove_link(_preview_link(site.preview_token))
+        bare = [d for d, owner in _bare_rows() if owner == person_id]
+        with _db() as db:
+            db.execute("DELETE FROM bare_domains WHERE person_id=?", (person_id,))
+            db.execute("DELETE FROM site_versions WHERE person_id=?", (person_id,))
+            db.execute("DELETE FROM sites WHERE person_id=?", (person_id,))
+        for domain in bare:
+            _remove_link(SITES_ROOT / "hosts" / domain)
+        shutil.rmtree(_person_dir(person_id), ignore_errors=True)
+
+
+def _require(person_id: str) -> Site:
+    site = get(person_id)
+    if site is None:
+        raise SiteError("You have no website yet.")
+    return site
+
+
+# ---------------------------------------------------------------- storage
+
+
+def usage_bytes(person_id: str) -> int:
+    """Bytes a person's folder uses, with each file on disk counted once."""
+    seen: set[tuple[int, int]] = set()
+    total = 0
+    for root, _dirs, files in os.walk(_person_dir(person_id), followlinks=False):
+        for name in files:
+            try:
+                st = os.lstat(os.path.join(root, name))
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            key = (st.st_dev, st.st_ino)
+            if key in seen:
+                continue
+            seen.add(key)
+            total += st.st_size
+    return total
+
+
+def storage_limit(person_id: str) -> int:
+    _check_person(person_id)
+    with _db() as db:
+        row = db.execute(
+            "SELECT storage_mb FROM sites WHERE person_id=?", (person_id,)
+        ).fetchone()
+    mb = row[0] if row and row[0] is not None else DEFAULT_STORAGE_MB
+    return int(mb) * 1024 * 1024
+
+
+def set_storage_limit(person_id: str, mb: int | None) -> None:
+    """Set one person's limit in MB, or None for the default. Needs a site."""
+    with _lock:
+        _require(person_id)
+        if mb is not None and (not isinstance(mb, int) or mb < 1):
+            raise SiteError("The limit must be a whole number of MB, at least 1.")
+        with _db() as db:
+            db.execute("UPDATE sites SET storage_mb=? WHERE person_id=?", (mb, person_id))
+
+
+# ---------------------------------------------------------------- versions
+
+
+def versions(person_id: str) -> list[tuple[int, int]]:
+    """Return (number, published epoch) pairs, newest first."""
+    _check_person(person_id)
+    with _db() as db:
+        rows = db.execute(
+            "SELECT version, published_at FROM site_versions "
+            "WHERE person_id=? ORDER BY version DESC",
+            (person_id,),
+        ).fetchall()
+    return [(r[0], r[1]) for r in rows]
+
+
+def _next_number(person_id: str) -> int:
+    with _db() as db:
+        row = db.execute(
+            "SELECT MAX(version) FROM site_versions WHERE person_id=?", (person_id,)
+        ).fetchone()
+    return (row[0] or 0) + 1
+
+
+def _same_bytes(a: Path, b: Path) -> bool:
+    try:
+        if a.stat().st_size != b.stat().st_size:
+            return False
+        return filecmp.cmp(a, b, shallow=False)
+    except OSError:
+        return False
+
+
+def _copy_tree(src: Path, dst: Path, previous: Path | None, link_all: bool) -> None:
+    """Copy src into dst. A file equal to the same path in previous is linked.
+
+    With link_all every file is hard-linked from src (used to put a version
+    back). Links in src are skipped.
+    """
+    dst.mkdir(parents=True)
+    for root, dirs, files in os.walk(src, followlinks=False):
+        rel = Path(root).relative_to(src)
+        for d in list(dirs):
+            if os.path.islink(os.path.join(root, d)):
+                dirs.remove(d)
+                continue
+            (dst / rel / d).mkdir(parents=True, exist_ok=True)
+        for f in files:
+            source = Path(root) / f
+            if os.path.islink(source) or not source.is_file():
+                continue
+            target = dst / rel / f
+            if link_all:
+                os.link(source, target)
+                continue
+            earlier = previous / rel / f if previous is not None else None
+            if (
+                earlier is not None
+                and earlier.is_file()
+                and not earlier.is_symlink()
+                and _same_bytes(source, earlier)
+            ):
+                os.link(earlier, target)
+            else:
+                shutil.copy2(source, target)
+
+
+def _go_live(person_id: str, number: int, new_token: bool) -> None:
+    """Record the version, make it live and move the links."""
+    old = _require(person_id)
+    token = secrets.token_urlsafe(24) if new_token else old.preview_token
+    with _db() as db:
+        db.execute(
+            "INSERT INTO site_versions (person_id, version, published_at) VALUES (?, ?, ?)",
+            (person_id, number, int(time.time())),
+        )
+        db.execute(
+            "UPDATE sites SET live_version=?, preview_token=? WHERE person_id=?",
+            (number, token, person_id),
+        )
+    _sync_site(_require(person_id))
+    if token != old.preview_token:
+        _remove_link(_preview_link(old.preview_token))
+    _prune(person_id)
+
+
+def _prune(person_id: str) -> None:
+    """Delete versions beyond the newest 20, never the live one."""
+    site = _require(person_id)
+    for number, _at in versions(person_id)[KEEP_VERSIONS:]:
+        if number == site.live_version:
+            continue
+        with _db() as db:
+            db.execute(
+                "DELETE FROM site_versions WHERE person_id=? AND version=?",
+                (person_id, number),
+            )
+        shutil.rmtree(_version_dir(person_id, number), ignore_errors=True)
+
+
+def publish(person_id: str) -> int:
+    """Copy the draft into a new version and make it live. Return its number."""
+    with _lock:
+        site = _require(person_id)
+        person = _person_dir(person_id)
+        number = _next_number(person_id)
+        previous = (
+            _version_dir(person_id, site.live_version)
+            if site.live_version is not None
+            else None
+        )
+        building = person / f".building-{secrets.token_hex(6)}"
+        try:
+            _copy_tree(person / "draft", building, previous, link_all=False)
+            if usage_bytes(person_id) > storage_limit(person_id):
+                raise SiteError(
+                    "Publishing would use more space than your limit allows. "
+                    "Remove some files or photos and try again."
+                )
+            (person / "versions").mkdir(exist_ok=True)
+            os.rename(building, _version_dir(person_id, number))
+        except BaseException:
+            shutil.rmtree(building, ignore_errors=True)
+            raise
+        _go_live(person_id, number, new_token=True)
+        return number
+
+
+def put_back(person_id: str, version: int) -> int:
+    """Make an earlier version live again, as a new version on top."""
+    with _lock:
+        _require(person_id)
+        if version not in [n for n, _ in versions(person_id)]:
+            raise SiteError("That version no longer exists.")
+        person = _person_dir(person_id)
+        number = _next_number(person_id)
+        building = person / f".building-{secrets.token_hex(6)}"
+        try:
+            _copy_tree(_version_dir(person_id, version), building, None, link_all=True)
+            os.rename(building, _version_dir(person_id, number))
+        except BaseException:
+            shutil.rmtree(building, ignore_errors=True)
+            raise
+        _go_live(person_id, number, new_token=False)
+        return number
