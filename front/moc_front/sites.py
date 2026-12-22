@@ -570,38 +570,53 @@ def _same_bytes(a: Path, b: Path) -> bool:
         return False
 
 
+def _kind(path: Path) -> str | None:
+    """"file", "dir" or None. A link or anything else is None (never followed)."""
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return None
+    if stat.S_ISREG(mode):
+        return "file"
+    if stat.S_ISDIR(mode):
+        return "dir"
+    return None
+
+
 def _copy_tree(src: Path, dst: Path, previous: Path | None, link_all: bool) -> None:
     """Copy src into dst. A file equal to the same path in previous is linked.
 
     With link_all every file is hard-linked from src (used to put a version
-    back). Links in src are skipped.
+    back). Only regular files and folders are copied. A link, or anything
+    else, is skipped and never followed, so no site file is ever a link.
     """
     dst.mkdir(parents=True)
     for root, dirs, files in os.walk(src, followlinks=False):
         rel = Path(root).relative_to(src)
         for d in list(dirs):
-            if os.path.islink(os.path.join(root, d)):
+            if _kind(Path(root) / d) != "dir":
                 dirs.remove(d)
                 continue
             (dst / rel / d).mkdir(parents=True, exist_ok=True)
         for f in files:
             source = Path(root) / f
-            if os.path.islink(source) or not source.is_file():
+            if _kind(source) != "file":
                 continue
             target = dst / rel / f
             if link_all:
-                os.link(source, target)
+                os.link(source, target, follow_symlinks=False)
                 continue
             earlier = previous / rel / f if previous is not None else None
             if (
                 earlier is not None
-                and earlier.is_file()
-                and not earlier.is_symlink()
+                and _kind(earlier) == "file"
                 and _same_bytes(source, earlier)
             ):
-                os.link(earlier, target)
+                os.link(earlier, target, follow_symlinks=False)
             else:
-                shutil.copy2(source, target)
+                with open(source, "rb") as fin, open(target, "xb") as fout:
+                    shutil.copyfileobj(fin, fout)
+                shutil.copystat(source, target, follow_symlinks=False)
 
 
 def _go_live(person_id: str, number: int, new_token: bool) -> None:
