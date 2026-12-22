@@ -1753,8 +1753,8 @@ def site_context(person) -> dict:
     if context["builder_on"]:
         context["spent"] = dollars(builder.spent_microdollars(person.id) / 1_000_000)
         context["cap"] = dollars(builder.cap_cents(person.id) / 100)
-    if site.lost_domain != (site.domain not in domains):
-        sites.sync_domain(person.id, domains)
+    if not site.lost_domain and site.domain not in domains:
+        sites.sync_domain(person.id, domains, restore=False)
         site = sites.get(person.id)
         context["site"] = site
     host = f"{site.name}.{site.domain}"

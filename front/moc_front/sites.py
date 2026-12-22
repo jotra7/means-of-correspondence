@@ -619,20 +619,25 @@ def set_offline(person_id: str, offline: bool, by_host: bool = False) -> None:
         _sync_site(new)
 
 
-def sync_domain(person_id: str, person_domains: list[str] | set[str]) -> None:
+def sync_domain(
+    person_id: str, person_domains: list[str] | set[str], restore: bool = True
+) -> None:
     """Match the site to the domains the person has an address on.
 
     With no address left on the site's domain, the site loses its links and
     preview, gets a new preview token, and its name gets no certificate.
     Whether it is offline does not change. When the address comes back, or
     the person moves the site to another domain, it returns as it was.
+
+    With restore False only the loss is applied. Page views use that: their
+    addresses can be older than a change the host just saved.
     """
     with _lock:
         site = get(person_id)
         if site is None:
             return
         lost = site.domain not in person_domains
-        if lost == site.lost_domain:
+        if lost == site.lost_domain or (not lost and not restore):
             return
         token = secrets.token_urlsafe(24) if lost else site.preview_token
         with _db() as db:
