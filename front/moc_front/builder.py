@@ -9,8 +9,11 @@ always through sites.safe_path, and never creates or follows a link.
 Spending: every OpenRouter answer's cost is stored in microdollars (one
 millionth of a dollar). Before each request the person's month total is
 checked against their cap, so a run can pass the cap by at most one request,
-and max_tokens bounds that request. An answer without a cost is charged as
-the rest of the cap, so the cap still holds.
+and max_tokens bounds that request. A valid answer without a cost is charged
+as the rest of the cap, so the cap still holds. A request that may have been
+billed but gave no usable answer (a read timeout, a dropped connection, a
+body that does not parse or carries an error) is charged an estimate from the
+model's prices; a request that was never sent is charged nothing.
 
 Nothing from OpenRouter's error bodies reaches a page or the log, and the key
 is never logged.
@@ -226,12 +229,18 @@ def _month_bounds(month: str | None = None) -> tuple[int, int]:
     return int(start.timestamp()), int(end.timestamp())
 
 
+_MONTHS = (
+    "January", "February", "March", "April", "May", "June", "July",
+    "August", "September", "October", "November", "December",
+)
+
+
 def _limit_message() -> str:
     now = datetime.now(timezone.utc)
     nxt = datetime(now.year + (now.month == 12), 1 if now.month == 12 else now.month + 1, 1)
     return (
         "You have reached this month's limit. "
-        f"It resets on {nxt.strftime('%B')} 1."
+        f"It resets on {_MONTHS[nxt.month - 1]} 1."
     )
 
 
@@ -299,27 +308,85 @@ def _cap_reached(person_id: str) -> bool:
     return spent_microdollars(person_id) >= cap_cents(person_id) * MICRODOLLARS_PER_CENT
 
 
+def _cap_remaining(person_id: str) -> int:
+    remaining = cap_cents(person_id) * MICRODOLLARS_PER_CENT - spent_microdollars(person_id)
+    return max(remaining, 0)
+
+
+def _insert_spend(
+    person_id: str, model: str, prompt_tokens: int, completion_tokens: int, micro: int
+) -> None:
+    with _db() as db:
+        db.execute(
+            "INSERT INTO builder_spend (person_id, at, model, prompt_tokens, "
+            "completion_tokens, cost_microdollars) VALUES (?, ?, ?, ?, ?, ?)",
+            (person_id, int(time.time()), model, prompt_tokens, completion_tokens, micro),
+        )
+
+
 def _record_spend(person_id: str, model: str, usage: object) -> None:
+    """Record a valid answer's cost. No cost: charge the rest of the cap."""
     usage = usage if isinstance(usage, dict) else {}
     cost = usage.get("cost")
     if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0:
         micro = round(cost * 1_000_000)
     else:
-        # No cost: charge what is left of the cap, so the cap still holds.
-        remaining = cap_cents(person_id) * MICRODOLLARS_PER_CENT - spent_microdollars(person_id)
-        micro = max(remaining, 0)
+        micro = _cap_remaining(person_id)
 
     def _tokens(key: str) -> int:
         value = usage.get(key)
         return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
-    with _db() as db:
-        db.execute(
-            "INSERT INTO builder_spend (person_id, at, model, prompt_tokens, "
-            "completion_tokens, cost_microdollars) VALUES (?, ?, ?, ?, ?, ?)",
-            (person_id, int(time.time()), model, _tokens("prompt_tokens"),
-             _tokens("completion_tokens"), micro),
-        )
+    _insert_spend(person_id, model, _tokens("prompt_tokens"), _tokens("completion_tokens"), micro)
+
+
+# Model prices (dollars per token), read from the public model list and kept
+# for 24 hours: {model: (read at, prompt price, completion price)}.
+_PRICES: dict[str, tuple[float, float, float]] = {}
+_PRICES_LOCK = threading.Lock()
+PRICE_SECONDS = 24 * 60 * 60
+
+
+def _model_prices(model: str) -> tuple[float, float] | None:
+    now = time.time()
+    with _PRICES_LOCK:
+        cached = _PRICES.get(model)
+    if cached and now - cached[0] < PRICE_SECONDS:
+        return cached[1], cached[2]
+    try:
+        resp = httpx.get(f"{API_BASE}/models", timeout=10)
+        if resp.status_code != 200:
+            return None
+        for entry in resp.json().get("data") or []:
+            if isinstance(entry, dict) and entry.get("id") == model:
+                pricing = entry.get("pricing") or {}
+                prompt = float(pricing["prompt"])
+                completion = float(pricing["completion"])
+                if prompt < 0 or completion < 0:
+                    return None
+                with _PRICES_LOCK:
+                    _PRICES[model] = (now, prompt, completion)
+                return prompt, completion
+    except Exception:  # noqa: BLE001 - no prices means the cap's remainder
+        return None
+    return None
+
+
+def _charge_estimate(person_id: str, model: str, messages: list[dict]) -> None:
+    """Charge a request that may have been billed but returned no cost.
+
+    Estimate: the request's characters / 4 at the prompt price, plus a full
+    max_tokens answer at the completion price. Without prices, the rest of
+    the cap.
+    """
+    prices = _model_prices(model)
+    prompt_tokens = len(json.dumps(messages)) // 4
+    if prices is None:
+        micro = _cap_remaining(person_id)
+    else:
+        dollars = prompt_tokens * prices[0] + MAX_TOKENS * prices[1]
+        micro = round(dollars * 1_000_000)
+    _insert_spend(person_id, model, prompt_tokens, MAX_TOKENS, micro)
 
 
 def key_status() -> dict | None:
@@ -716,6 +783,13 @@ def _other_stop() -> _Stop:
     return _Stop("failed", f"The assistant could not answer. Ask {_host_name()}.")
 
 
+def _is_credit(status: int, body: object) -> bool:
+    """402, or another 4xx (not 429) whose body mentions credit."""
+    if status == 402:
+        return True
+    return 400 <= status < 500 and status != 429 and _about_credit(body)
+
+
 def _about_credit(body: object) -> bool:
     """True when an error body says the account is out of credit. Read, never shown."""
     try:
@@ -725,7 +799,7 @@ def _about_credit(body: object) -> bool:
     return "credit" in text.lower()
 
 
-def _request(key: str, model: str, messages: list[dict]) -> httpx.Response:
+def _request(person_id: str, key: str, model: str, messages: list[dict]) -> httpx.Response:
     try:
         return httpx.post(
             f"{API_BASE}/chat/completions",
@@ -739,7 +813,12 @@ def _request(key: str, model: str, messages: list[dict]) -> httpx.Response:
             },
             timeout=REQUEST_TIMEOUT,
         )
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+        # Never sent, so never billed.
+        raise _Stop("failed", MSG_NO_ANSWER) from None
     except httpx.HTTPError:
+        # Sent, and maybe billed: a read or write timeout, or a dropped answer.
+        _charge_estimate(person_id, model, messages)
         raise _Stop("failed", MSG_NO_ANSWER) from None
 
 
@@ -790,14 +869,14 @@ def _converse(person_id: str, display_name: str, text: str) -> str:
     while True:
         if _cap_reached(person_id):
             raise _Stop("failed", _limit_message())
-        resp = _request(key, model, messages)
+        resp = _request(person_id, key, model, messages)
         status = resp.status_code
         if status != 200:
             log.warning("OpenRouter answered %s", status)
             body: object = None
             with contextlib.suppress(Exception):
                 body = resp.json()
-            if status == 402 or _about_credit(body):
+            if _is_credit(status, body):
                 raise _credit_stop()
             if status >= 500 or status in (408, 429):
                 raise _Stop("failed", MSG_NO_ANSWER)
@@ -805,19 +884,27 @@ def _converse(person_id: str, display_name: str, text: str) -> str:
         try:
             data = resp.json()
         except ValueError:
-            data = {}
+            data = None
         if not isinstance(data, dict):
-            data = {}
-        _record_spend(person_id, model, data.get("usage"))
+            log.warning("OpenRouter answered 200 with a body that does not parse")
+            _charge_estimate(person_id, model, messages)
+            raise _Stop("failed", MSG_NO_ANSWER)
         error = data.get("error")
         if error:
+            _charge_estimate(person_id, model, messages)
             code = error.get("code") if isinstance(error, dict) else None
-            log.warning("OpenRouter answered 200 with an error, code %s", code)
-            if code == 402 or _about_credit(error):
+            if not isinstance(code, int) or isinstance(code, bool):
+                code = None
+            if code is None:
+                log.warning("OpenRouter answered 200 with an error")
+            else:
+                log.warning("OpenRouter answered 200 with an error, code %d", code)
+            if _is_credit(code or 400, error):
                 raise _credit_stop()
             if isinstance(code, int) and (code >= 500 or code in (408, 429)):
                 raise _Stop("failed", MSG_NO_ANSWER)
             raise _other_stop()
+        _record_spend(person_id, model, data.get("usage"))
         choices = data.get("choices")
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             raise _Stop("failed", MSG_NO_ANSWER)
