@@ -85,7 +85,14 @@ http://:8480 {
 	route {
 		handle /moc-site-check {
 			rewrite * /internal/sites/allowed?{query}
-			reverse_proxy front:8000
+			reverse_proxy front:8000 {
+				# The front only trusts Caddy's own address for this route.
+				# Without these, it would take the web server's address from
+				# X-Forwarded-For as the caller and refuse the check.
+				header_up -X-Forwarded-For
+				header_up -Forwarded
+				header_up -X-Real-IP
+			}
 		}
 		import from_web_server
 		import site_files
