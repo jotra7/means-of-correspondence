@@ -161,3 +161,5 @@ Check: the Sending section of the setup page shows today's sending. If the famil
 - Sending limits reset: saving people's sending limits can reset their counts for the day. A person who was near the limit can send again.
 - Vacation replies work, forwarding does not: people can set an out-of-office reply. They cannot set automatic forwarding to another address, because the mail server runs no redirects.
 - Webmail has its own address: `/webmail` on the mail hostname sends people on to the webmail hostname, so old bookmarks keep working.
+- Webmail uses the Means of Correspondence skin by default. To change it, open **Settings → Preferences → User Interface**, choose **Elastic** or **Means of Correspondence** under **Interface skin**, then save. The choice applies only to your account.
+- **My account** opens your personal setup page in a new tab. You may need to sign in there separately.

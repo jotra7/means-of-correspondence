@@ -1,6 +1,9 @@
 {% extends "base.html" %}
+{% set title = 'Host sign in' %}
+{% set layout = 'entry' %}
 {% block content %}
-<h2>Host sign in</h2>
+<h1>Host sign in</h1>
+<p>Manage the people, domains and sending settings on this server.</p>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 <form method="post" action="/setup/login">
 <input type="hidden" name="token" value="{{ token }}">

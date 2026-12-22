@@ -1,18 +1,23 @@
 {% extends "base.html" %}
+{% set title = 'People' %}
+{% set layout = 'host' %}
 {% block content %}
-<h2>People</h2>
+<div class="heading">
+<h1>People</h1>
+<a href="#add" class="button">Add a person</a>
+</div>
 {% for m in flash %}<p role="status">{{ m }}</p>{% endfor %}
 {% for m in errors %}<p class="error" role="alert">{{ m }}</p>{% endfor %}
 {% if rows %}
-<table>
+<table class="people">
 <thead><tr><th>Name</th><th>Address</th><th>State</th><th>Daily limit</th></tr></thead>
 <tbody>
 {% for r in rows %}
 <tr>
-<td><a href="/setup/people/{{ r.person.id }}">{{ r.person.name or r.person.address }}</a></td>
-<td>{{ r.person.address }}{% for a in r.person.extra_addresses %}<br>{{ a }}{% endfor %}</td>
-<td>{{ r.state }}</td>
-<td>{% if r.limit %}{{ r.limit }}{% else %}{{ default_limit }} (default){% endif %}</td>
+<td data-label="Name"><div><a href="/setup/people/{{ r.person.id }}">{{ r.person.name or r.person.address }}</a></div></td>
+<td data-label="Address"><div>{{ r.person.address }}{% for a in r.person.extra_addresses %}<br>{{ a }}{% endfor %}</div></td>
+<td data-label="State"><div><span class="state{% if r.state == "active" %} active{% endif %}">{{ r.state }}</span></div></td>
+<td data-label="Daily limit"><div>{% if r.limit %}{{ r.limit }}{% else %}{{ default_limit }} (default){% endif %}</div></td>
 </tr>
 {% endfor %}
 </tbody>
@@ -21,19 +26,21 @@
 <p>No people yet.</p>
 {% endif %}
 
-<h3>Add a person</h3>
+<h3 id="add">Add a person</h3>
 <form method="post" action="/setup/people">
 <input type="hidden" name="token" value="{{ token }}">
+<div class="fields">
 <label>Name
 <input name="name" type="text" value="{{ form.name }}" autocomplete="off" required></label>
 <label>Address
 <input name="local" type="text" value="{{ form.local }}" autocomplete="off" autocapitalize="none" placeholder="grandma" required></label>
-<label>at
+<label>Domain
 <select name="domain">
 {% for d in domains %}
 <option value="{{ d.name }}"{% if form.domain == d.name %} selected{% endif %}>@{{ d.name }}</option>
 {% endfor %}
 </select></label>
+</div>
 <label>Extra addresses (optional, one per line)
 <textarea name="extras" rows="3" autocomplete="off" autocapitalize="none">{{ form.extras }}</textarea></label>
 <button type="submit">Add person</button>

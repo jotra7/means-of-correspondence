@@ -1,0 +1,21 @@
+{
+  "name": "Means of Correspondence",
+  "extends": "elastic",
+  "author": "Means of Correspondence",
+  "license": "MIT",
+  "license-url": "https://opensource.org/license/mit",
+  "config": {
+    "product_name": "Means of Correspondence",
+    "skin_logo": {
+      "login": "/poster.webp",
+      "*": "/favicon-32.png"
+    }
+  },
+  "links": {
+    "shortcut icon": {"href": "/favicon-32.png", "type": "image/png"}
+  },
+  "meta": {
+    "theme-color": "#182766",
+    "msapplication-navbutton-color": "#182766"
+  }
+}

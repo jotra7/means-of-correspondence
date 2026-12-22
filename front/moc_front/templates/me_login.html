@@ -1,6 +1,10 @@
 {% extends "base.html" %}
+{% set title = 'Sign in' %}
+{% set layout = 'entry' %}
+{% set member = true %}
 {% block content %}
-<h2>Sign in to your page</h2>
+<h1>Sign in</h1>
+<p>Use your email address to manage your mail, devices and calendar.</p>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 <form method="post" action="/me/login">
 <input type="hidden" name="token" value="{{ token }}">

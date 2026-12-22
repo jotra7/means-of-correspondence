@@ -1,9 +1,11 @@
 {% extends "base.html" %}
+{% set title = 'Domains' %}
+{% set layout = 'host' %}
 {% block content %}
-<h2>Domains</h2>
+<h1>Domains</h1>
 {% for m in flash %}<p role="status">{{ m }}</p>{% endfor %}
 {% for m in errors %}<p class="error" role="alert">{{ m }}</p>{% endfor %}
-<ul>
+<ul class="directory">
 {% for d in domains %}
 <li><a href="/setup/domains/{{ d.name }}">{{ d.name }}</a>{% if d.is_default %} (main domain){% endif %}</li>
 {% endfor %}

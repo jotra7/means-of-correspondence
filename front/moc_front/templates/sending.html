@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% set title = 'Sending' %}
+{% set layout = 'host' %}
 {% block content %}
-<h2>Sending</h2>
+<h1>Sending</h1>
 <p>Mail to outside addresses leaves through SMTP2GO.</p>
 {% for m in notices %}<p role="status">{{ m }}</p>{% endfor %}
 {% for m in errors %}<p class="error" role="alert">{{ m }}</p>{% endfor %}

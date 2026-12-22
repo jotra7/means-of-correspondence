@@ -1,6 +1,9 @@
 {% extends "base.html" %}
+{% set title = 'Domain settings' %}
+{% set layout = 'host' %}
+{% set section = 'Domains' %}
 {% block content %}
-<h2>{{ domain_name }}</h2>
+<h1>{{ domain_name }}</h1>
 {% for m in flash %}<p role="status">{{ m }}</p>{% endfor %}
 {% for m in notices %}<p role="status">{{ m }}</p>{% endfor %}
 {% for m in errors %}<p class="error" role="alert">{{ m }}</p>{% endfor %}
@@ -24,10 +27,10 @@
 <tbody>
 {% for c in rows %}
 <tr>
-<td>{{ c.expected.type }}</td>
-<td><code>{{ c.expected.name }}</code></td>
-<td><code>{{ c.expected.value }}</code><br>{{ c.expected.purpose }} {% if c.expected.required %}Required.{% else %}Recommended.{% endif %}</td>
-<td>{% if c.found %}Found{% else %}Missing{% if c.expected.required and c.seen %}. Found instead: <code>{{ c.seen|join(", ") }}</code>{% endif %}{% endif %}</td>
+<td data-label="Type"><div>{{ c.expected.type }}</div></td>
+<td data-label="Name"><div><code>{{ c.expected.name }}</code></div></td>
+<td data-label="Value"><div><code>{{ c.expected.value }}</code><br>{{ c.expected.purpose }} {% if c.expected.required %}Required.{% else %}Recommended.{% endif %}</div></td>
+<td data-label="Status"><div>{% if c.found %}Found{% else %}Missing{% if c.expected.required and c.seen %}. Found instead: <code>{{ c.seen|join(", ") }}</code>{% endif %}{% endif %}</div></td>
 </tr>
 {% endfor %}
 </tbody>
@@ -68,7 +71,7 @@
 <h3>Remove this domain</h3>
 <form method="post" action="/setup/domains/{{ domain_name }}/remove">
 <input type="hidden" name="token" value="{{ token }}">
-<button type="submit">Remove domain</button>
+<button class="danger" type="submit">Remove domain</button>
 </form>
 {% endif %}
 <p><a href="/setup/domains">Back to domains</a></p>

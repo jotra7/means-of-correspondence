@@ -4,6 +4,10 @@
 
 $moc_host = getenv('MOC_HOSTNAME');
 
+// Default to the mounted child skin. Leave the user's skin preference intact.
+$config['skin'] = 'moc';
+$config['moc_account_url'] = 'https://' . $moc_host . '/me';
+
 // Sign in and send through Stalwart inside the Docker network. The
 // certificate is always checked against the mail hostname.
 $moc_tls = [

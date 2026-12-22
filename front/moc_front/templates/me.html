@@ -1,18 +1,40 @@
 {% extends "base.html" %}
+{% set title = 'My account' %}
+{% set layout = 'account' %}
 {% block content %}
-<h2>{{ person.name or person.address }}</h2>
+
 {% for m in flash %}<p role="status">{{ m }}</p>{% endfor %}
 {% for m in notices %}<p role="status">{{ m }}</p>{% endfor %}
-<p>Your address: <strong>{{ person.address }}</strong></p>
-
-<h3>Set up iPhone, iPad or Mac</h3>
-<p><a href="/me/profile.mobileconfig" download>Set up iPhone, iPad or Mac</a></p>
+<div class="letterhead">
+<div>
+<h1>{{ person.name or "My account" }}</h1>
+<p>{{ person.address }}</p>
+<a class="button" href="https://{{ webmail_hostname }}/">Open webmail</a>
+</div>
+<div class="postage" aria-hidden="true">
+  <img src="/static/poster.webp" width="152" height="152" alt="">
+  <svg viewBox="0 0 180 108" fill="none" stroke="currentColor" stroke-width="2.5">
+    <circle cx="125" cy="54" r="50"/><circle cx="125" cy="54" r="43"/>
+    <path d="M100 38h50v32h-50z M100 38l25 20 25-20 M100 70l17-18m33 18-17-18"/>
+    {% for y in [24, 36, 48, 60] %}
+    <path d="M0 {{ y }}q19 -9 38 0t38 0"/>
+    {% endfor %}
+  </svg>
+</div>
+</div>
+<h2 id="devices">Mail apps</h2>
+<div class="columns">
+<section>
+<h3>iPhone, iPad or Mac</h3>
+<a class="button quiet" href="/me/profile.mobileconfig" download>Download profile</a>
 <ul>
 <li>iPhone or iPad: download it in Safari. Then open Settings and tap "Profile Downloaded" near the top (or General, then VPN &amp; Device Management). Tap Install.</li>
 <li>Mac: open the downloaded file. Then open System Settings, General, Device Management (on older macOS: Privacy &amp; Security, Profiles), and install it.</li>
 <li>Your device asks for your password three times, once each for mail, calendar and contacts.</li>
 </ul>
 
+</section>
+<section>
 <h3>Other mail apps</h3>
 <table>
 <tbody>
@@ -23,10 +45,9 @@
 </tbody>
 </table>
 
-<h3>Webmail</h3>
-<p><a href="https://{{ webmail_hostname }}/">Open webmail</a> at <code>{{ webmail_hostname }}</code></p>
-
-<h3>Change password</h3>
+</section>
+</div>
+<h2 id="password">Change password</h2>
 {% if password_error %}<p class="error" role="alert">{{ password_error }}</p>{% endif %}
 <form method="post" action="/me/password">
 <input type="hidden" name="token" value="{{ token }}">
@@ -40,6 +61,7 @@
 <button type="submit">Change password</button>
 </form>
 
+<h2 id="calendar">Calendar sharing</h2>
 <h3>Who can see my calendar</h3>
 {% if unshare_error %}<p class="error" role="alert">{{ unshare_other }}: {{ unshare_error }}</p>{% endif %}
 {% if shares_error %}<p class="error" role="alert">{{ shares_error }}</p>
@@ -50,8 +72,8 @@
 <tbody>
 {% for s in shares %}
 <tr>
-<td><code>{{ s.address }}</code></td>
-<td>{% if s.can_edit %}Edit{% else %}View{% endif %}</td>
+<td data-label="Address"><div><code>{{ s.address }}</code></div></td>
+<td data-label="Access"><div>{% if s.can_edit %}Edit{% else %}View{% endif %}</div></td>
 <td><form method="post" action="/me/unshare" class="inline">
 <input type="hidden" name="token" value="{{ token }}">
 <input type="hidden" name="other" value="{{ s.address }}">
@@ -81,8 +103,4 @@
 <button type="submit">Share</button>
 </form>
 
-<form method="post" action="/me/signout" class="inline">
-<input type="hidden" name="token" value="{{ token }}">
-<button type="submit" class="link">Sign out</button>
-</form>
 {% endblock %}

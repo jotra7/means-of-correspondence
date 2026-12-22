@@ -1,11 +1,15 @@
 {% extends "base.html" %}
+{% set title = 'Setup' %}
+{% set layout = 'host' %}
 {% block content %}
-<h2>Setup</h2>
+<h1>Setup</h1>
 {% for m in flash %}<p role="status">{{ m }}</p>{% endfor %}
 <p>You are signed in as the host.</p>
-<p><a href="/setup/people">People</a></p>
-<p><a href="/setup/sending">Sending</a></p>
-<p><a href="/setup/domains">Domains</a></p>
+<ul class="directory">
+<li><a href="/setup/people">People</a> Invite someone, manage addresses or set daily limits.</li>
+<li><a href="/setup/domains">Domains</a> Add a domain and check its DNS records.</li>
+<li><a href="/setup/sending">Sending</a> Connect SMTP2GO and check today’s usage.</li>
+</ul>
 
 <h3>Blocked addresses</h3>
 {% if reload_pending %}
@@ -26,10 +30,10 @@
 <tbody>
 {% for b in blocked %}
 <tr>
-<td><code>{{ b.address }}</code></td>
-<td>{{ b.reason }}</td>
-<td>{{ b.since }}</td>
-<td>{{ b.ends }}</td>
+<td data-label="Address"><div><code>{{ b.address }}</code></div></td>
+<td data-label="Reason"><div>{{ b.reason }}</div></td>
+<td data-label="Since"><div>{{ b.since }}</div></td>
+<td data-label="Ends"><div>{{ b.ends }}</div></td>
 <td><form method="post" action="/setup/blocked/{{ b.id }}/unblock" class="inline">
 <input type="hidden" name="token" value="{{ token }}">
 <button type="submit">Unblock</button>
@@ -40,8 +44,4 @@
 </table>
 {% endif %}
 
-<form method="post" action="/setup/signout" class="inline">
-<input type="hidden" name="token" value="{{ token }}">
-<button type="submit" class="link">Sign out</button>
-</form>
 {% endblock %}

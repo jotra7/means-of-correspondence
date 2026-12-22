@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Means of Correspondence</title>
+<style>
+  html { height: 100%; background: #fffefa; color: #182766; }
+  html.dark { background: #131c35; color: #f4ecd8; }
+  body { height: 100%; margin: 0; display: grid; place-content: center; text-align: center; }
+  svg { margin: auto; width: 5rem; transform: rotate(-8deg); }
+  p { margin: 1.4rem; font: italic 1.3rem Charter, Georgia, serif; }
+</style>
+<script>
+  const theme = document.cookie.match(/(?:^|;\s*)colorMode=(dark|light)/);
+  if (theme ? theme[1] === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches) {
+    document.documentElement.classList.add('dark');
+  }
+</script>
+<svg viewBox="0 0 96 65" fill="none" stroke="currentColor" stroke-width="4" aria-hidden="true">
+  <path d="M7 61h86V7" stroke="#c41e1a"/>
+  <path d="M3 3h83v51H3z M3 3l42 32L86 3 M3 54l30-28m53 28L56 26"/>
+</svg>
+<p>Workers of the world, reply all.</p>
+</html>

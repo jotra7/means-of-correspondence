@@ -3,13 +3,45 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}Means of Correspondence{% endblock %}</title>
+<meta name="theme-color" content="#182766">
+<title>{{ title }} · Means of Correspondence</title>
+<link rel="icon" href="/static/favicon-32.png">
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
-<main>
-<h1>Means of Correspondence</h1>
+<body class="{{ layout }}">
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <span class="wordmark">Means of Correspondence</span>
+  <nav aria-label="Main">
+  {% if layout == 'host' %}
+    {% for path, label in [('/setup', 'Setup'), ('/setup/people', 'People'), ('/setup/domains', 'Domains'), ('/setup/sending', 'Sending')] %}
+    <a href="{{ path }}"{% if section|default(title) == label %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  {% elif layout == 'account' %}
+    <a href="#devices">Mail apps</a>
+    <a href="#password">Password</a>
+    <a href="#calendar">Calendar</a>
+  {% elif member %}
+    <a href="/setup">Host sign in</a>
+  {% else %}
+    <a href="/me">Member sign in</a>
+  {% endif %}
+  {% if layout in ('host', 'account') %}
+    <form method="post" action="{{ '/setup' if layout == 'host' else '/me' }}/signout">
+      <input type="hidden" name="token" value="{{ token }}">
+      <button class="link" type="submit">Sign out</button>
+    </form>
+  {% endif %}
+  </nav>
+</header>
+<main id="main">
+{% if layout == 'entry' %}
+  <img class="poster" src="/static/poster.webp" width="1000" height="1000" alt="A postal worker holds an envelope aloft in front of a red flag.">
+{% endif %}
+<div class="content">
 {% block content %}{% endblock %}
+</div>
 </main>
+<footer>Workers of the world, reply all.</footer>
 </body>
 </html>

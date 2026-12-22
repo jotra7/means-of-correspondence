@@ -1,0 +1,14 @@
+<roundcube:include file="includes/layout.html" skinPath="skins/elastic" />
+<roundcube:if condition="env:action != 'print'" />
+<link rel="stylesheet" href="/moc.css" media="screen">
+<roundcube:if condition="!env:framed && !env:extwin" />
+<header id="moc-masthead">
+  <span class="moc-name"><roundcube:object name="productname" /></span>
+  <roundcube:if condition="env:task != 'login' && config:moc_account_url" />
+    <a href="<roundcube:var name='config:moc_account_url' />" target="_blank" rel="noopener noreferrer">
+      <span><roundcube:object name="username" /></span> My account
+    </a>
+  <roundcube:endif />
+</header>
+<roundcube:endif />
+<roundcube:endif />

@@ -1,0 +1,310 @@
+/* Means of Correspondence on Elastic. Keep Elastic's panel sizing, mobile
+   navigation, icon fonts and editor. All artwork comes from the local skin. */
+:root {
+  --navy: #182766;
+  --flag: #c41e1a;
+  --cream: #f4ecd8;
+  --paper: var(--cream);
+  --sheet: #fffefa;
+  --wash: #fcf8ee;
+  --rule: #d5cdbb;
+  --ink: #141a33;
+  --heading: var(--navy);
+  --link: #2442a3;
+  --accent: var(--flag);
+  --selection: #e2ebf6;
+  --muted: #555b70;
+  --display: Impact, Haettenschweiler, "Arial Narrow Bold", "Franklin Gothic Bold", "Helvetica Neue Condensed Bold", sans-serif;
+  --text: Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
+  --mast: 4.4rem;
+}
+
+html.dark-mode {
+  --paper: #1b2949;
+  --sheet: #131c35;
+  --wash: #192442;
+  --rule: #40516f;
+  --ink: #f7efdc;
+  --heading: var(--cream);
+  --link: #adceff;
+  --accent: #ff8179;
+  --selection: #334e79;
+  --muted: #c1ccdc;
+}
+
+/* The parent layout starts #layout before this skin adds its banner.
+   Message previews, printouts and pop-out windows don't have a banner. */
+html body, html.dark-mode body { background: var(--sheet); color: var(--ink); }
+#layout:has(> #moc-masthead) { padding-top: var(--mast); }
+#moc-masthead {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--mast);
+  padding: 0 clamp(1rem, 2.3vw, 2.5rem);
+  border-bottom: 5px solid var(--flag);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  background: var(--navy);
+  color: var(--cream);
+}
+.moc-name, #login-form::before, #messagelist-header .header-title {
+  font: 400 1.55rem/1.15 var(--display);
+  text-transform: uppercase;
+  letter-spacing: .02em;
+  transform: skewX(-8deg);
+}
+#moc-masthead a {
+  font: 1.15rem var(--text);
+  display: flex;
+  gap: 1.6rem;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: .22em;
+}
+#moc-masthead a span {
+  max-width: 35vw;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#moc-masthead a:hover { color: white; }
+#layout :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: -2px;
+}
+#layout :is(#taskmenu, #moc-masthead) a:focus-visible { outline-color: #78aedc; }
+
+/* Let Roundcube build and submit its own sign-in form. */
+.task-login #layout-content {
+  display: grid;
+  grid-template-columns: minmax(0, 36rem) minmax(0, 30rem);
+  justify-content: center;
+  align-content: safe center;
+  align-items: center;
+  gap: 6vw;
+  text-align: left;
+  padding: 3rem 5vw;
+  overflow-y: auto;
+  background: linear-gradient(90deg, var(--paper) 25%, transparent 93%),
+    repeating-linear-gradient(115deg, transparent 0 34px, #78aedc42 34px 58px), var(--paper);
+}
+.task-login #layout-content #logo {
+  top: auto;
+  width: 100%;
+  max-height: none;
+  box-shadow: 9px 9px var(--navy);
+  opacity: 1;
+}
+.task-login #login-form {
+  top: auto;
+  width: 100%;
+  max-width: 30rem;
+  color: var(--heading);
+}
+#login-form::before {
+  content: "Webmail";
+  display: block;
+  font-size: clamp(2.75rem, 6vw, 5.5rem);
+  margin-bottom: 1.35rem;
+  text-shadow: 2px 2px var(--paper), 5px 5px var(--flag);
+}
+#login-form .input-group-text {
+  color: var(--cream);
+  background: var(--navy);
+  border: 2px solid var(--navy);
+  border-radius: 0;
+}
+#login-form .input-group .form-control {
+  color: var(--ink);
+  font: 1.3rem var(--text);
+  background: var(--sheet);
+  border: 2px solid var(--heading);
+  border-radius: 0;
+}
+#login-form .form-control::placeholder { color: var(--muted); }
+#login-form #rcmloginsubmit, #layout .btn-primary, html.iframe .formbuttons .btn-primary {
+  border-radius: 0;
+  background: var(--flag);
+  border-color: var(--flag);
+  color: white;
+  box-shadow: 3px 3px var(--navy);
+}
+#login-form #rcmloginsubmit, #layout .btn-primary.send {
+  font: 1.4rem/1.3 var(--display);
+  text-transform: uppercase;
+  letter-spacing: .035em;
+  padding: .6rem 1.6rem;
+}
+#login-form #rcmloginsubmit:hover, #layout .btn-primary:hover,
+html.iframe .formbuttons .btn-primary:hover { background: #9e1712; }
+#login-form #login-footer { color: var(--heading); text-align: center; }
+
+/* The application rail and folder list */
+html #layout-menu, html #layout-menu .popover-header,
+html #layout-menu .special-buttons, html #layout-menu .special-buttons a:not(:focus) {
+  background-color: var(--navy) !important;
+}
+#layout-menu #taskmenu a, #layout-menu #taskmenu a.logout { color: var(--cream) !important; }
+#layout-menu #taskmenu a.selected {
+  color: var(--navy) !important;
+  background: var(--cream);
+  box-shadow: inset 4px 0 var(--flag);
+}
+#layout-menu #taskmenu a:not(.selected):hover { background: #284393; }
+#layout-menu #taskmenu a.compose, #layout .floating-action-buttons a.compose {
+  background: var(--flag);
+  color: white !important;
+}
+#layout-menu #taskmenu a.compose:hover { background: #9e1712; }
+@media (min-width: 481px) {
+  #layout-menu > .popover-header { display: none; }
+  #layout-menu #taskmenu { display: flex; flex-direction: column; height: 100%; overflow-y: auto; }
+  #layout-menu #taskmenu > * { flex-shrink: 0; }
+  #layout-menu #taskmenu .special-buttons { position: static; margin-top: auto; }
+}
+#layout > #layout-sidebar { background: var(--paper); border-color: var(--rule); }
+#layout > #layout-list { background: var(--wash); border-color: var(--rule); }
+html #layout-content:not(.no-navbar) { background-color: var(--sheet); }
+#layout > :is(#layout-sidebar, #layout-list, #layout-content) > :is(.header, .footer) {
+  background-color: var(--wash);
+  border-color: var(--rule);
+  color: var(--heading);
+}
+#layout-sidebar .listing li, #layout-list .listing tr td { border-color: var(--rule); }
+#layout .menu.toolbar a, #layout > div > .header a.button,
+#layout-sidebar .listing li a, #layout-list .listing td a { color: var(--heading); }
+#layout .menu.toolbar a:not(.disabled):hover,
+#layout-sidebar .listing li:not(.selected) > a:hover,
+#layout-list .listing tr:not(.selected):hover td { background-color: var(--selection); }
+#layout-sidebar .listing li.selected > a {
+  background-color: var(--navy);
+  color: var(--cream);
+  box-shadow: inset 4px 0 var(--accent);
+}
+#mailboxlist .unreadcount { background: var(--flag); color: white; border-radius: 2px; }
+#layout #layout-list .searchbar { background-color: var(--sheet); border-color: var(--rule); }
+#layout-list .listing tr.selected td { background: var(--selection); color: var(--ink); }
+#layout-list .listing tr.selected td:first-child { box-shadow: inset 3px 0 var(--heading); }
+#messagelist tr:not(.flagged):not(.deleted) .fromto { font-size: 1.04rem; color: var(--ink); }
+#messagelist tr.unread .fromto { font-weight: bold; }
+#messagelist tr.unread td.subject span.msgicon.status.unread::before { color: var(--accent); }
+#messagelist tr:not(.flagged):not(.deleted) .date { color: var(--muted); }
+#layout #messagelist-header .header-title {
+  font-size: 1.45rem;
+  line-height: inherit;
+  color: var(--heading);
+}
+#layout-sidebar > .header .header-title:not(.username) {
+  font: 1.35rem var(--display);
+  line-height: inherit;
+  letter-spacing: .02em;
+  text-transform: uppercase;
+}
+#layout-list .listing td, #layout-list .listing li a { color: var(--ink); }
+#layout-list .listing-info { color: var(--muted); }
+#layout-list .listing tr.selected td a { color: var(--heading); }
+@media (min-width: 1201px) {
+  #layout-list #messagelist-header > .header-title:not(:empty) {
+    display: block;
+    min-width: 0;
+    /* Elastic adds inline margins assuming a centered title on a phone. */
+    margin: 0 .75rem !important;
+    text-align: left;
+    line-height: inherit;
+    text-shadow: 1px 1px var(--wash), 2px 2px var(--flag);
+  }
+  #messagelist td.subject { padding-block: .42rem; }
+  #messagelist tr:not(.flagged):not(.deleted) td.subject .fromto { font-size: 1.08rem; }
+  #messagelist td.subject span.subject { font-size: 1.04rem; }
+  #folderlist-content {
+    display: flex;
+    flex-direction: column;
+    background: linear-gradient(var(--paper), transparent) bottom / 100% 12rem no-repeat,
+      repeating-linear-gradient(115deg, transparent 0 21px, #78aedc2e 21px 36px) bottom / 100% 12rem no-repeat;
+  }
+  #mailboxlist > li > a { padding-block: .3rem; }
+  /* Keep the artwork after the folders so a long list never overlays it. */
+  #folderlist-content > ul { flex-shrink: 0; margin-bottom: auto; }
+  #folderlist-content::after {
+    content: "";
+    display: block;
+    flex: none;
+    align-self: center;
+    margin: 3rem 0;
+    width: 8.5rem;
+    height: 8.5rem;
+    transform: rotate(-7deg);
+    background: url(poster.webp) center / cover;
+    border: 6px solid #fffaf0;
+    box-shadow: 4px 4px var(--navy);
+  }
+}
+
+/* Limit reading typography to the subject and plain text. Keep HTML mail,
+   signatures and the rich-text editor under Roundcube's control. */
+#layout-content #message-header .subject {
+  font: bold clamp(1.55rem, 3.2vw, 2.15rem)/1.25 var(--text);
+  color: var(--heading);
+}
+#layout-content #message-header {
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 1.25rem;
+}
+@media (min-width: 560px) {
+  #layout-content > .frame-content:has(> #message-header) { padding: 1.8rem 2rem; }
+}
+#message-header .header-content a, #message-header .subject a,
+#layout-content .formcontent a:not(.btn) { color: var(--link); }
+#messagebody > .message-part > div.pre, #composebodycontainer textarea#composebody {
+  font: 1.25rem/1.55 var(--text);
+}
+#layout-content #composebodycontainer textarea,
+#layout-content #composeheaders .form-control {
+  border-color: var(--rule);
+  color: var(--ink);
+  background-color: var(--sheet);
+}
+#compose-attachments .btn.attach {
+  background: var(--navy);
+  border: 1px solid var(--heading);
+  border-radius: 0;
+  color: var(--cream);
+}
+#layout .footer.menu.toolbar .buttons a.send {
+  min-width: 4.5rem;
+  background: var(--flag);
+  color: white;
+}
+#layout .footer.menu.toolbar .buttons a.send:hover { background: #9e1712; }
+#layout-content .form-control:focus, #layout .custom-select:focus { border-color: var(--link); }
+:is(#layout, html.iframe) .custom-control-input:checked:enabled ~ .custom-control-label::before {
+  background-color: var(--navy);
+  border-color: var(--link);
+}
+html.iframe .formcontent a:not(.btn) { color: var(--link); }
+html.iframe .formcontent legend { color: var(--heading); font: bold 1.4rem var(--text); }
+@media (max-width: 850px) {
+  :root { --mast: 3.6rem; }
+  #moc-masthead a span { display: none; }
+  .task-login #layout-content {
+    grid-template-columns: minmax(0, 30rem);
+    justify-items: center;
+    gap: 2rem;
+    padding: 2rem 1.5rem;
+  }
+  .task-login #layout-content #logo { width: min(36vw, 12rem); box-shadow: 5px 5px var(--navy); }
+}
+@media (max-width: 480px) {
+  .moc-name { font-size: clamp(.88rem, 4.3vw, 1.35rem); }
+  #moc-masthead a { font-size: 1rem; }
+  .task-login #moc-masthead { justify-content: center; }
+}
+@media (max-height: 480px) {
+  #layout:has(> #moc-masthead) { padding-top: 0; }
+  #moc-masthead, .task-login #layout-content #logo { display: none; }
+  .task-login #layout-content { grid-template-columns: minmax(0, 30rem); padding-block: 1rem; }
+}
