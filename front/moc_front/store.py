@@ -1,7 +1,8 @@
 """SQLite store.
 
 Holds only what the front owns: the host password hash, the setup code hash,
-invite links, reported delivery failures, linked sign-ins and attempts.
+invite links, reported delivery failures, linked sign-ins, attempts,
+websites and the website builder's caps, spending and conversations.
 """
 
 from __future__ import annotations
@@ -58,6 +59,32 @@ class Store:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS bare_domains "
                 "(domain TEXT PRIMARY KEY, person_id TEXT)"
+            )
+            # The website builder: caps, spending, conversation and runs.
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS builder_caps "
+                "(person_id TEXT PRIMARY KEY, cents INTEGER)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS builder_spend (person_id TEXT, "
+                "at INTEGER, model TEXT, prompt_tokens INTEGER, "
+                "completion_tokens INTEGER, cost_microdollars INTEGER)"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS builder_spend_person_at "
+                "ON builder_spend (person_id, at)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS builder_messages (id INTEGER PRIMARY KEY, "
+                "person_id TEXT, at INTEGER, role TEXT, content TEXT)"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS builder_messages_person "
+                "ON builder_messages (person_id, id)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS builder_runs (person_id TEXT PRIMARY KEY, "
+                "state TEXT, started_at INTEGER, message TEXT)"
             )
 
     def new_link(self, person_id: str, lifetime: int) -> str:

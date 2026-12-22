@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import apple_profile, arrival, auth, dns_check, notices, sender, sites, sso, uploads
+from . import apple_profile, arrival, auth, builder, dns_check, notices, sender, sites, sso, uploads
 from .config import (
     MOC_HOSTNAME,
     MOC_POSTMASTER_SECRET,
@@ -56,6 +56,7 @@ async def lifespan(_app: FastAPI):
         sites.rebuild_links()
     except OSError as err:
         logging.getLogger(__name__).warning("Website links not rebuilt: %s", err)
+    builder.mark_interrupted()
     task = asyncio.create_task(notices.run_forever())
     cleanup = asyncio.create_task(sso.discard_expired())
     try:
