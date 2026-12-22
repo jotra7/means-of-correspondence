@@ -1366,6 +1366,10 @@ def show_date(epoch: int) -> str:
     return f"{moment.day} {moment:%b %Y}"
 
 
+def dollars(amount: float) -> str:
+    return f"{amount:,.2f}"
+
+
 def site_context(person) -> dict:
     """What the Website section of /me shows."""
     site = sites.get(person.id)
@@ -1380,13 +1384,16 @@ def site_context(person) -> dict:
         "site_lost_domain": False,
         "usage_mb": 0,
         "limit_mb": 0,
-        # Task 6 turns the assistant on and fills in spent and cap.
         "builder_on": False,
-        "spent": 0,
-        "cap": 0,
+        "spent": "0.00",
+        "cap": "0.00",
     }
     if site is None:
         return context
+    context["builder_on"] = site.allowed and builder.is_on()
+    if context["builder_on"]:
+        context["spent"] = dollars(builder.spent_microdollars(person.id) / 1_000_000)
+        context["cap"] = dollars(builder.cap_cents(person.id) / 100)
     host = f"{site.name}.{site.domain}"
     context["site_url"] = f"https://{host}/"
     context["preview_url"] = f"https://{host}/.draft/{site.preview_token}/"
@@ -1859,3 +1866,76 @@ def me_site_putback(request: Request, version: str = Form(""), token: str = Form
     except sites.SiteError as exc:
         return site_error(request, person, str(exc))
     return site_done(request, f"Version {int(version)} is live again.")
+
+
+def builder_page(request: Request, person, site, status: int = 200, **context):
+    state, message = builder.run_state(person.id)
+    spent = builder.spent_microdollars(person.id)
+    cap = builder.cap_cents(person.id)
+    return page(
+        request,
+        "me_builder.html",
+        status=status,
+        site=site,
+        preview_url=f"https://{site.name}.{site.domain}/.draft/{site.preview_token}/",
+        turns=builder.history(person.id),
+        state=state,
+        run_message=message if state in ("stopped", "failed") else "",
+        spent=dollars(spent / 1_000_000),
+        cap=dollars(cap / 100),
+        at_cap=builder._limit_message() if spent >= cap * builder.MICRODOLLARS_PER_CENT else "",
+        max_chars=builder.MAX_MESSAGE_CHARS,
+        errors=context.pop("errors", []),
+        text_value=context.pop("text_value", ""),
+        person=person,
+        **context,
+    )
+
+
+def builder_site(person):
+    """The site for the conversation page, or None to send the person to /me."""
+    site = sites.get(person.id)
+    if site is None or not site.allowed or not builder.is_on():
+        return None
+    return site
+
+
+@app.get("/me/site/builder", response_class=HTMLResponse)
+def me_builder(request: Request):
+    person = require_person(request, get_stalwart())
+    site = builder_site(person)
+    if site is None:
+        return RedirectResponse("/me#website", status_code=303)
+    return builder_page(request, person, site)
+
+
+@app.post("/me/site/builder", response_class=HTMLResponse)
+def me_builder_send(request: Request, text: str = Form(""), token: str = Form("")):
+    auth.check_form_token(request, token)
+    person = require_person(request, get_stalwart())
+    site = builder_site(person)
+    if site is None:
+        return RedirectResponse("/me#website", status_code=303)
+    try:
+        builder.start_run(person.id, person.display_name or person.name, text)
+    except builder.BuilderError as exc:
+        busy = str(exc) == builder.MSG_BUSY
+        return builder_page(
+            request, person, site, 409 if busy else 400,
+            errors=[str(exc)], text_value=text[: builder.MAX_MESSAGE_CHARS],
+        )
+    return RedirectResponse("/me/site/builder", status_code=303)
+
+
+@app.post("/me/site/builder/clear", response_class=HTMLResponse)
+def me_builder_clear(request: Request, token: str = Form("")):
+    auth.check_form_token(request, token)
+    person = require_person(request, get_stalwart())
+    site = builder_site(person)
+    if site is None:
+        return RedirectResponse("/me#website", status_code=303)
+    try:
+        builder.clear(person.id)
+    except builder.BuilderError as exc:
+        return builder_page(request, person, site, 409, errors=[str(exc)])
+    return RedirectResponse("/me/site/builder", status_code=303)

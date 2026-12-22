@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% set title = 'Build with the assistant' %}
+{% set layout = 'account' %}
+{% block head %}{% if state == 'working' %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block content %}
+{% for m in flash %}<p role="status">{{ m }}</p>{% endfor %}
+<h1>Build with the assistant</h1>
+<p><a href="/me#website">Back to my account</a></p>
+{% for m in errors %}<p class="error" role="alert">{{ m }}</p>{% endfor %}
+{% for role, content in turns %}
+<p><strong>{% if role == 'user' %}You{% else %}Assistant{% endif %}</strong><br>{{ content }}</p>
+{% endfor %}
+{% if at_cap %}<p role="status">{{ at_cap }}</p>{% endif %}
+{% if run_message %}<p class="error" role="alert">{{ run_message }}</p>{% endif %}
+{% if state == 'working' %}
+<p role="status">Working on it…</p>
+{% else %}
+<form method="post" action="/me/site/builder">
+<input type="hidden" name="token" value="{{ token }}">
+<label>What would you like?
+<textarea name="text" rows="5" maxlength="{{ max_chars }}" required>{{ text_value }}</textarea></label>
+<button type="submit">Send</button>
+</form>
+{% endif %}
+<p><a class="button quiet" href="{{ preview_url }}">Preview</a></p>
+<form method="post" action="/me/site/publish">
+<input type="hidden" name="token" value="{{ token }}">
+<button type="submit">Publish</button>
+</form>
+<p>Assistant: ${{ spent }} of ${{ cap }} used this month</p>
+{% if state != 'working' and turns %}
+<form method="post" action="/me/site/builder/clear">
+<input type="hidden" name="token" value="{{ token }}">
+<button class="quiet" type="submit">Start over</button>
+</form>
+{% endif %}
+{% endblock %}

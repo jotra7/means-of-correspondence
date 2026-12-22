@@ -168,7 +168,9 @@
 <p>A zip file replaces your draft.</p>
 </form>
 
-{# Task 6 adds the assistant button here, shown when builder_on is true. #}
+{% if builder_on %}
+<p><a class="button" href="/me/site/builder">Build with the assistant</a></p>
+{% endif %}
 
 <p><a class="button quiet" href="/me/site/versions">Versions</a></p>
 
