@@ -347,7 +347,7 @@ The Central Committee reserves the right to accomplish these objectives ahead of
 Full documentation is available in [`docs/`](docs/).
 
 - [Host guide](docs/host-guide.md): backups, restoring onto a fresh server, updates, `mocmail status` and the most likely problems
-- [Design](docs/design.md): what the project does and why
+- [How it works](docs/design.md): what the project does and why
 - Defecting from Big Mail (coming later)
 
 ## Join the struggle

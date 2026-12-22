@@ -1,24 +1,21 @@
-# Design: personal websites, with an optional AI builder
+# How personal websites work
 
-Status: Approved by John 2026-12-21; updated to match the build.
-
-## Why
-
-Means of Correspondence gives a family email on its own domain. A website for each person on that same domain makes the server more useful to the host, and a builder that makes the site from a conversation is a feature people show each other. The goal is to draw in more hosts.
+Every person with an address can have a website on the same domain, for example `mom.ourfamily.com`. Hosting is built in and free. An optional AI builder writes the site from a conversation, paid for with the host's OpenRouter key.
 
 ## What it is
 
-- Every person can turn on a website at `name.ourfamily.com`. Websites are off until the person turns theirs on. The host can also show one person's site at the bare `ourfamily.com`.
-- Hosting is built in and free. A person can upload their own files or start from a starter page in the poster style, with their name on it.
-- The AI builder is an add-on. The host pastes an OpenRouter key to turn it on. A person then describes the site on their own page (`/me`), and the builder writes it.
+- A person can turn on a website at `name.ourfamily.com`. Websites are off until the person turns theirs on.
+- The host can also show one person's site at the bare domain, `ourfamily.com`.
+- A person can upload their own files, or start from a starter page in the poster style with their name on it.
+- The AI builder is an add-on. The host pastes an OpenRouter key to turn it on. A person then describes the site on their account page (`/me`), and the builder writes it.
 - Sites are static: HTML, CSS, images and fonts. Published pages run no JavaScript.
 - Nothing goes live until the person presses Publish. A preview is available first. Earlier versions are kept, and the person can put one back.
 
-### What the host does
+## What the host does
 
 1. Adds one DNS record per domain: `*.ourfamily.com` pointing at the server. The domain page lists it with the other records and shows it as found or missing.
-2. Optionally adds the bare domain: the domain page offers it only when `ourfamily.com` already points at the server, and the host chooses which person's site appears there. (Claude's call: a family page owned by the host would need a second set of builder pages for the host, who has no `/me` page. A host who wants a family page can give it to a person, for example `family@ourfamily.com`.)
-3. Optionally turns on the builder on a new setup page, Websites:
+2. Optionally adds the bare domain. The domain page offers this only when `ourfamily.com` already points at the server. The host chooses which person's site appears there. The host has no `/me` page, so a family page belongs to a person, for example `family@ourfamily.com`.
+3. Optionally turns on the builder on the Websites setup page:
    - pastes an OpenRouter key and chooses a model,
    - sets a monthly spending cap per person in US dollars (default $2), and can change it for one person,
    - sees this month's spending per person, and the key's own OpenRouter limit and remaining balance when the key has one.
@@ -35,11 +32,13 @@ Websites
   dave    dave.smithclan.org    draft  $1.97 of $2.00     [Take offline]
 ```
 
-### What a person does
+## What a person does
 
-On `/me`, a new Website section. Before the person turns their website on, it shows one button, Turn on my website, and a field for the site name, filled in with the part of their address before the @. The page says: "This name will be public. Anyone can find it in the public lists of web certificates." The person can change the name, and choose any domain they have an address on, before turning the site on. (Claude's call: every certificate is published in public logs, so a site name that matches an address tells spammers the address exists. Nobody gets a site name, and no certificate is requested, until they choose to.)
+On `/me`, the Website section first shows one button, Turn on my website, and a field for the site name. The field starts with the part of their address before the @. The page says: "This name will be public. Anyone can find it in the public lists of web certificates." The person can change the name, and choose any domain they have an address on, before turning the site on.
 
-Once it is on:
+Site names are chosen by the person because every certificate is published in public logs. A site name that matches an address would tell spammers that the address exists. Nobody gets a site name, and no certificate is requested, until they choose one.
+
+Once the site is on:
 
 ```
 Your website: mom.ourfamily.com          live, published 3 Dec
@@ -49,57 +48,17 @@ Your website: mom.ourfamily.com          live, published 3 Dec
   Assistant: $0.41 of $2.00 used this month
 ```
 
-- Build with the assistant: a conversation page. The person types what they want ("a page about my garden, with the three photos I uploaded, in green"). The builder changes the draft and replies in a sentence or two. A Preview link opens the draft as visitors would see it. Publish makes the draft live.
-- Upload files: photos for the builder to use, or a whole site as a zip file, which replaces the draft.
-- Versions: a list of published versions with dates. Put back publishes an earlier one.
+- Build with the assistant opens a conversation page. The person types what they want, for example "a page about my garden, with the three photos I uploaded, in green". The builder changes the draft and replies in a sentence or two. A Preview link opens the draft as visitors would see it. Publish makes the draft live.
+- Upload files takes photos for the builder to use, or a whole site as a zip file, which replaces the draft.
+- Versions lists published versions with dates. Put back publishes an earlier one again.
 
-When the person reaches their cap, the conversation page says so and shows the date the cap resets. Upload and publish still work.
+The person can also take their own site offline and bring it back, and rename it.
 
-## Goals
+When the person reaches their cap, the conversation page says so and shows the date the cap resets. Upload and Publish still work.
 
-- A person with no web experience gets a good-looking one-page site in under ten minutes of conversation.
-- A family of five building and editing sites spends under $5 a month on the builder with the default model.
-- No new service to run, no new Python dependency, and the server still fits in 1 to 2 GB of memory.
-- Sites are in the backup and come back with a restore, without making the nightly copy much bigger.
+## Where files live
 
-## Not in the first version
-
-- JavaScript on published sites, forms, comments, contact pages, visitor counts.
-- Server-side code of any kind (PHP, Python, a database behind a site).
-- Custom domains for a site other than the host's own mail domains.
-- Several sites per person, or blogs with dated posts generated from a list.
-- A builder paid for any way other than the host's OpenRouter key.
-- Letting the builder fetch web pages or images from outside the server.
-
-## What would make it a failure
-
-- A published page runs code in a visitor's browser, or collects anything a visitor types. Phishing pages and miners on the host's domain would harm the host's mail reputation and the people who visit.
-- A person, or the builder working for them, can read or change another person's site, the host's setup, or anyone's mail.
-- The builder spends more than the cap the host set, beyond one bounded overshoot (see Spending).
-- A photo published with the GPS location of the family's home in it.
-- A site going live that the person did not press Publish for.
-- Setting up websites breaks mail, or a site certificate problem stops the mail hostname from getting its certificate.
-
-## Constraints
-
-- OpenRouter returns the cost of each request in the response's usage data. `GET https://openrouter.ai/api/v1/key` returns the key's `limit`, `limit_remaining`, `limit_reset` and `usage`. A key with no limit returns a null limit.
-- The front pages use no JavaScript today. The new pages keep that.
-- Caddy gets certificates by TLS-ALPN on port 443 in the default mode. In behind-proxy mode the host's own web server ends TLS.
-- The front's cookies have no Domain attribute, so a browser never sends them to `name.ourfamily.com`. Sites on the same parent domain still count as the same site for the browser's SameSite rule, so every front form must keep its CSRF token check.
-
-## Approaches considered (the builder)
-
-1. Our own small agent inside the front. Chosen by John on 2026-12-21. The model gets a short list of tools that we write: list, read, write and delete files in that one person's draft, and list their uploaded photos. It has no shell and no network. It is plain Python calling OpenRouter with httpx, which the front already uses.
-2. An existing coding agent (aider, opencode) in a container for each edit. More capable at once, but built around a shell, so it is much harder to keep inside one person's folder, and it adds a large image to a small server.
-3. Templates only, with the model filling in text. Safest and cheapest, but every site looks the same, which works against drawing in hosts.
-
-John also chose on 2026-12-21: static sites only, and no JavaScript on published sites.
-
-## How it works
-
-### Where files live
-
-A new Docker volume, `sites`, is mounted read and write in the front and read-only in Caddy:
+A Docker volume, `sites`, is mounted read and write in the front and read-only in Caddy:
 
 ```
 people/<person-id>/draft/            the files being edited
@@ -111,21 +70,42 @@ previews/<token>                     link to people/<person-id>/draft
 placeholder                          the shared "Under construction" page
 ```
 
-Caddy reads only `hosts/` and `previews/`, so the web server needs no list of sites. A site name links to its live version while the site is published, online and allowed. A site that is allowed but not published yet, or published but offline, links to `placeholder`: a page in the poster style that says "Under construction" and shows no site name, because one folder serves every site. A site the host stopped has no link, so it has no page. A bare domain links only to a published, online site. The front writes `placeholder` fresh from its templates on every start, so an update changes it. The front writes each link next to the old one and renames it into place, so a visitor never meets a missing site halfway through a change. When the front starts, it makes the links again from its database (`rebuild_links()`), so a restore needs nothing else.
+Caddy reads only `hosts/` and `previews/`, so the web server needs no list of sites.
 
-The person ID is Stalwart's account ID, never a name typed by anyone, so no path is built from user input. File names inside a site are checked against a fixed pattern: lower-case letters, digits, `-`, `_`, `.` and `/`, no `..`, no leading dot, at most 4 folder levels.
+- While a site is published, online and allowed, its name links to its live version.
+- A site that is allowed but not published yet, or published but offline, links to `placeholder`. This page in the poster style says "Under construction". It shows no site name, because one folder serves every site.
+- A site the host stopped has no link, so it has no page.
+- A bare domain links only to a published, online site.
 
-Publish hard-links every draft file into a new version folder, then moves the host link to it in one atomic rename. Nothing changes a draft file in place: the builder, the zip import and the starter page write a new file and rename it over the old one. So a published version never changes, and a file that did not change since the last version uses no extra space. The last 20 versions are kept. Each person has 50 MB for draft, uploads and all versions together, and a file hard-linked into several places counts once. A version that a publish removes does not count when that publish checks the limit. The person can delete photos on their page to free space, and the host can change the limit for one person.
+The front writes `placeholder` fresh from its templates on every start, so an update changes it. The front writes each new link next to the old one and renames it into place, so a visitor never sees a missing site during a change. On every start the front also rebuilds all links from its database, so a restore needs nothing else.
 
-### Which name a site gets
+The person ID is Stalwart's account ID, never a name that anyone typed, so no path is built from user input. File names inside a site must match a fixed pattern: lower-case letters, digits, `-`, `_`, `.` and `/`, no `..`, no part that starts with a dot, and at most 4 folder levels.
 
-The person chooses the site name when they turn the website on (see What a person does). It is a single label: lower-case letters, digits and `-`, 1 to 40 characters. The person also chooses the domain, from the domains they have an address on; the first address's domain is chosen to begin with. One person has one site name. The names `mail`, `webmail`, `www`, `autoconfig`, `autodiscover`, `mta-sts`, `_dmarc`, and the labels the install's own hostnames use, are reserved, and a name already taken on that domain is refused. The person can change the name later; the old name stops answering. (Claude's call.)
+## Versions and storage
 
-### Serving and certificates
+Publish hard-links every draft file into a new version folder, then moves the site's link to it in one atomic rename. Nothing changes a draft file in place: the builder, the zip import and the starter page write a new file and rename it over the old one. So a published version never changes, and a file that did not change since the last version uses no extra space.
 
-Caddy serves `*.ourfamily.com` (and the bare domain when the host turned it on) from `hosts/<the Host header>`, with on-demand TLS. Only a single safe name matches, so a Host header cannot reach outside `hosts/`. Uploads to the front stop at 60 MB, enforced by Caddy. Before it asks for a certificate, Caddy calls a front endpoint that answers yes only for a site name a person has turned on, or a bare domain the host turned on. So no certificate is requested for a random name, and the Let's Encrypt limits are not spent on scanners. (Claude's call: a wildcard certificate would need DNS API access, which the project does not take.)
+Put back copies an earlier version into a new version on top, in the same way.
 
-Every site response carries:
+The last 20 versions are kept. Each person has 50 MB for draft, uploads and all versions together. A file hard-linked into several places counts once. A version that a publish removes does not count when that publish checks the limit. The person can delete photos on their page to free space, and the host can change the limit for one person.
+
+The nightly backup stops mail while it copies everything, so the default limit keeps a family of five to about 250 MB of extra data.
+
+## Site names
+
+A site name is a single label: lower-case letters, digits and `-`, 1 to 40 characters, not starting or ending with `-`. The person chooses the domain from the domains they have an address on. Their first address's domain is selected to begin with. One person has one site name.
+
+These names are reserved: `mail`, `webmail`, `www`, `autoconfig`, `autodiscover`, `mta-sts`, `_dmarc`, and the first labels of the install's own mail and webmail hostnames. A name already taken on that domain is refused.
+
+The person can change the name later. The old name stops answering, and the preview link changes. If the host removes the person's last address on the site's domain, the site goes offline until the person moves it to a domain they still have.
+
+## Serving and certificates
+
+Caddy serves `*.ourfamily.com`, and the bare domain when the host turned it on, from `hosts/<the Host header>`, with on-demand TLS. Only a single safe name matches, so a Host header cannot reach outside `hosts/`.
+
+Before Caddy asks for a certificate, it calls a front endpoint. The endpoint answers yes only for a site name a person has turned on, or a bare domain the host turned on. So no certificate is requested for a random name, and scanners cannot use up the Let's Encrypt limits. A wildcard certificate would need DNS API access, which the project does not take.
+
+Every site response carries these headers:
 
 ```
 Content-Security-Policy: default-src 'none'; img-src 'self' data:;
@@ -135,63 +115,73 @@ X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 ```
 
-Only these file types are served: .html, .css, .png, .jpg, .jpeg, .gif, .webp, .svg, .ico, .woff2, .txt. Anything else answers 404. A folder address without the last slash, such as `/about`, redirects to `/about/` when the folder has an `index.html`.
+The policy stops any script from running and any form from sending, even in files a person uploaded. A phishing page or a miner on the host's domain would harm the host's mail reputation and the people who visit.
 
-Behind-proxy mode: websites work only when the host's web server is Caddy, because other web servers cannot get a certificate for a new name on request without DNS API access. `mocmail install` and `mocmail certificate` print the extra blocks for the host's Caddy: a global `on_demand_tls` block that asks `http://127.0.0.1:8480/moc-site-check`, and a catch-all `https://` block with `tls { on_demand }` that passes to `127.0.0.1:8480` with the same proxy secret. The check path answers without the secret, because it reveals only names already in public certificate logs. The Websites page tells a host whose block is missing that websites are not available on this server. (Claude's call.)
+Only these file types are served: .html, .css, .png, .jpg, .jpeg, .gif, .webp, .svg, .ico, .woff2 and .txt. Anything else answers 404. A folder address without the last slash, such as `/about`, redirects to `/about/` on the same site when the folder has an `index.html`.
 
-### Preview
+The front's cookies have no Domain attribute, so a browser never sends them to `name.ourfamily.com`. Sites on the same parent domain still count as the same site for the browser's SameSite rule, so every front form checks a CSRF token.
 
-The draft is served at `name.ourfamily.com/.draft/<token>/` with the same headers as the live site. The token is random, changes on every publish and when the host takes the site offline, and is shown only on the person's own pages. Anyone with the link can see the draft; the conversation page says so. (Claude's call: a preview on the mail hostname would put a page anyone can write into on the same origin as the sign-in pages.)
+### Behind another web server
 
-### The builder
+Websites work behind another web server only when that server is Caddy. Other web servers cannot get a certificate for a new name on request without DNS API access. `mocmail install` and `mocmail certificate` print the extra blocks for the host's Caddy:
 
-- The conversation page posts the person's message as an ordinary form. The front runs the builder in a background thread and the page reloads itself every 3 seconds (a meta refresh) until the reply is ready. One builder run per person at a time.
-- Each run sends the model: a fixed system prompt, the person's display name, the list of files in the draft and in uploads, the last 20 messages of the conversation, and the new message. The model can call these tools, each one working only in that person's folders:
+- a global `on_demand_tls` block that asks `http://127.0.0.1:8480/moc-site-check`,
+- a catch-all `https://` block with `tls { on_demand }` that passes to `127.0.0.1:8480` with the same proxy secret.
+
+The check path answers without the secret, because it reveals only names already in public certificate logs. The Websites page tells a host whose block is missing that websites are not available on this server.
+
+## Preview
+
+The draft is served at `name.ourfamily.com/.draft/<token>/` with the same headers as the live site. The token is random. It changes on every publish, when the site is renamed and when the host takes the site offline. It is shown only on the person's own pages. Anyone with the link can see the draft, and the conversation page says so.
+
+The preview is on the site's own name. On the mail hostname it would put a page that anyone can write into on the same origin as the sign-in pages.
+
+## The builder
+
+The builder is a small agent inside the front. The model gets a short list of tools that work only in that one person's folders. It has no shell and no network, which keeps it inside one person's folder and adds nothing large to a small server. It is plain Python that calls OpenRouter with httpx.
+
+- The conversation page posts the person's message as an ordinary form. The front runs the builder in a background thread, and the page reloads itself every 3 seconds until the reply is ready. One builder run per person runs at a time.
+- Each run sends the model a fixed system prompt, the person's display name, the list of files in the draft and in uploads, the last 20 messages of the conversation, and the new message.
+- The default model is `anthropic/claude-haiku-5.5`. The host can choose another on the Websites page.
+- The model can call these tools:
   - `list_files()`
   - `read_file(path)`
   - `write_file(path, content)`, text files only, at most 200 KB each
   - `delete_file(path)`
-  - `list_uploads()`, names, sizes and image dimensions
-  - `copy_upload(name, path)`, puts one of the person's photos into the draft as a hard link to the upload, because the model cannot write binary files itself. Uploads are never changed after they are saved, so the photo counts once.
-- A run stops after 25 tool calls or when the model answers without a tool call.
-- `write_file` refuses a file with a `<script` tag, an `on...=` event attribute or a `javascript:` URL, and tells the model why. The Caddy header is what protects visitors; the refusal keeps the preview honest about what will work.
-- Uploaded files and the person's messages are the only outside text the model reads. It has no network, so text in a file cannot send anything anywhere.
-- The conversation is stored in the front's SQLite database per person. The person can clear it.
+  - `list_uploads()`, which gives names, sizes and image dimensions
+  - `copy_upload(name, path)`, which puts one of the person's photos into the draft as a hard link to the upload, because the model cannot write binary files. Uploads never change after they are saved, so the photo counts once.
+- A run stops after 25 tool calls, or when the model answers without a tool call.
+- `write_file` refuses a file with a `<script` tag, an `on...=` event attribute or a `javascript:` URL, and tells the model why. The site headers protect visitors. The refusal keeps the preview true to what will work.
+- Uploaded files and the person's messages are the only outside text the model reads. The model has no network, so text in a file cannot send anything anywhere.
+- The front stores the conversation in its SQLite database, per person. The person can clear it.
 
-### Spending
+## Spending
 
-- Each OpenRouter response's cost is added to the person's total for the month, in SQLite, together with the model and the token counts.
-- A request that may have been billed but gave no usable answer (a read timeout, a dropped connection, a body that does not parse) is charged an estimate from the model's prices. A valid answer with no cost is charged as the rest of the cap. A request that was never sent is charged nothing. So the cap holds when OpenRouter says nothing.
-- Before every request (not every run), the front checks the person's month total against their cap. The month is the calendar month in UTC. A run that reaches the cap stops, keeps what it wrote, and tells the person. The bounded overshoot is the cost of one request, held down by a `max_tokens` limit on every request.
-- Before every request the front also checks that no more than 3 builder runs are active on the whole server.
-- The Websites page reads `GET /api/v1/key` when it opens, and shows the key's limit and remaining balance. When OpenRouter refuses a request for credit, the person sees "The assistant is out of credit. Ask (host's name)." and the host's page shows the same.
-- The OpenRouter key is stored with the other secrets the front keeps, is never shown again after it is pasted, and never reaches a browser.
+- The front adds the cost of each OpenRouter response to the person's total for the month, in SQLite, with the model and the token counts. OpenRouter returns the cost in each response's usage data.
+- A request that may have been billed but gave no usable answer (a read timeout, a dropped connection, a body that does not parse) is charged an estimate from the model's prices. A valid answer with no cost is charged as the rest of the cap. A request that was never sent costs nothing. So the cap holds when OpenRouter reports no cost.
+- Before every request, the front checks the person's month total against their cap. The month is the calendar month in UTC. A run that reaches the cap stops, keeps what it wrote, and tells the person. The most it can go over is the cost of one request, held down by a `max_tokens` limit of 8,000 on every request.
+- Before every request, the front also checks that no more than 3 builder runs are active on the whole server.
+- The Websites page reads OpenRouter's `GET /api/v1/key` when it opens, and shows the key's limit and remaining balance. A key with no limit shows none.
+- When OpenRouter refuses a request for lack of credit, the person sees "The assistant is out of credit. Ask (host's name)." The host's page shows the same.
+- The OpenRouter key is stored with the other secrets the front keeps. It is never shown again after it is pasted, and it never reaches a browser.
 
-### Uploads
+## Uploads
 
-- Photos: .jpg, .png, .gif and .webp, at most 10 MB each, checked by their first bytes as well as their names. Location and other metadata are removed from JPEG (APP1 segments), PNG (eXIf and text chunks) and WebP (EXIF and XMP chunks) before the file is stored. HEIC is refused with a message saying to choose "Most Compatible" or to export as JPEG.
-- A zip file replaces the draft. Each entry is checked like a written file; entries with other paths or types are skipped and listed. At most 50 MB unpacked, at most 500 files.
-- Each person has a storage limit for draft, uploads and all versions together, default 50 MB, which the host can change. Hard-linked files count once. The front's upload form is capped at 60 MB by Caddy. (Claude's call: the nightly backup stops mail while it copies everything, so a family of five should add at most about 250 MB.)
+- Photos can be .jpg, .png, .gif or .webp, at most 10 MB each. The front checks the first bytes of each file as well as its name.
+- Before a photo is stored, the front removes its location and other metadata: EXIF, XMP and comments from JPEG, eXIf and text chunks from PNG, EXIF and XMP chunks from WebP, and comments and application data from GIF. A published photo does not show where it was taken.
+- HEIC photos are refused with a message that says to choose Most Compatible on the iPhone, or to export as JPEG.
+- A zip file replaces the draft. Each entry is checked like a written file. Entries with other paths or types are skipped and listed. A zip can hold at most 500 files and 50 MB unpacked.
+- Caddy limits any upload to the front to 60 MB.
 
-### Backups
+## Backups
 
-`mocmail backup` and `restore` include the `sites` volume in the same nightly copy. One tar archive keeps hard links between its files, so versions stay small. The conversation and spending records are in the front's database, which is already backed up. A backup made before websites existed still restores, and `mocmail restore` says "This backup has no websites." `mocmail status` shows the size of the websites beside the size of the backup folder.
+`mocmail backup` and `mocmail restore` include the `sites` volume in the same nightly archive. A tar archive keeps the hard links between its files, so versions stay small. The conversations and spending records are in the front's database, which is in the same backup. A backup made before websites existed still restores, and `mocmail restore` says "This backup has no websites." `mocmail status` shows the size of the websites beside the size of the backup folder.
 
-## Left to the builder
+## What it does not do
 
-- The system prompt and the default model. The model should be cheap, good at HTML and CSS, and support tool calls on OpenRouter.
-- The exact page layouts, following the existing front templates.
-- How the conversation page shows tool activity, if at all, while the builder works.
-
-## Tests
-
-Codex writes them, from these statements of what a person must not get wrong:
-
-- A published page cannot run a script or send a form, even when a person uploads a zip containing them.
-- One person cannot read or change another person's draft, uploads, versions or conversation, through the pages or through the builder's tools.
-- A file path from the model or a zip cannot reach outside that person's folder.
-- The builder stops at the cap.
-- A photo's location is gone after upload.
-- No certificate is requested for a name nobody turned on.
-- Nothing goes live without Publish, and Put back restores exactly the earlier files.
-- A restore brings the sites back.
+- JavaScript on published sites, forms, comments, contact pages or visitor counts.
+- Server-side code of any kind, such as PHP, Python or a database behind a site.
+- Sites on domains other than the host's own mail domains.
+- More than one site per person, or blogs with dated posts made from a list.
+- A builder paid for any way other than the host's OpenRouter key.
+- Fetching web pages or images from outside the server for the builder.
