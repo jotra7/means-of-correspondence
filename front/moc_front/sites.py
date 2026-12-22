@@ -213,7 +213,12 @@ def _sync_site(site: Site) -> None:
         _replace_link(link, _host_target(site))
     else:
         _remove_link(link)
-    _replace_link(_preview_link(site.preview_token), f"../people/{site.person_id}/draft")
+    if site.allowed:
+        _replace_link(
+            _preview_link(site.preview_token), f"../people/{site.person_id}/draft"
+        )
+    else:
+        _remove_link(_preview_link(site.preview_token))
     for domain, owner in _bare_rows():
         if owner == site.person_id:
             _sync_bare(domain)
@@ -238,7 +243,8 @@ def rebuild_links() -> None:
         previews: dict[str, str] = {}
         sites = {s.person_id: s for s in _all_sites()}
         for site in sites.values():
-            previews[site.preview_token] = f"../people/{site.person_id}/draft"
+            if site.allowed:
+                previews[site.preview_token] = f"../people/{site.person_id}/draft"
             if _serving(site):
                 hosts[f"{site.name}.{site.domain}"] = _host_target(site)
         for domain, owner in _bare_rows():
@@ -257,6 +263,13 @@ def rebuild_links() -> None:
                     _remove_link(entry)
         for leftover in (SITES_ROOT / "people").glob("*/.building-*"):
             shutil.rmtree(leftover, ignore_errors=True)
+        # A version folder with no database row comes from a failed publish.
+        for site in sites.values():
+            known = {n for n, _ in versions(site.person_id)}
+            for folder in (_person_dir(site.person_id) / "versions").glob("*"):
+                if folder.name.isdigit() and int(folder.name) not in known \
+                        and int(folder.name) != site.live_version:
+                    shutil.rmtree(folder, ignore_errors=True)
 
 
 # ------------------------------------------------------------------- names
@@ -271,8 +284,14 @@ def _check_domain(domain: str, person_domains: list[str]) -> None:
         raise SiteError("Choose one of the domains you have an address on.")
 
 
-def check_name(name: str, domain: str, person_id: str) -> None:
-    """Raise SiteError when the name is bad, reserved or taken on the domain."""
+def check_name(
+    name: str, domain: str, person_id: str, mail_domains: list[str]
+) -> None:
+    """Raise SiteError when the name is bad, reserved or taken on the domain.
+
+    mail_domains holds every domain on the server. A name whose host name
+    equals one of them, or a bare domain, is refused.
+    """
     if not isinstance(name, str) or not NAME_RE.match(name):
         raise SiteError(
             "A site name uses lower-case letters, digits and -, "
@@ -280,12 +299,18 @@ def check_name(name: str, domain: str, person_id: str) -> None:
         )
     if name in RESERVED:
         raise SiteError("That name is reserved. Choose another.")
+    host = f"{name}.{domain}"
     with _db() as db:
         row = db.execute(
             "SELECT person_id FROM sites WHERE name=? AND domain=?", (name, domain)
         ).fetchone()
+        bare = db.execute(
+            "SELECT 1 FROM bare_domains WHERE domain=?", (host,)
+        ).fetchone()
     if row and row[0] != person_id:
         raise SiteError("That name is already taken. Choose another.")
+    if bare or host in mail_domains:
+        raise SiteError("That name is already used for another address on this server.")
 
 
 def host_allowed(hostname: str) -> bool:
@@ -340,13 +365,13 @@ def _write_starter(person_id: str, display_name: str) -> None:
 
 def turn_on(
     person_id: str, name: str, domain: str, display_name: str,
-    person_domains: list[str],
+    person_domains: list[str], mail_domains: list[str],
 ) -> Site:
     with _lock:
         if get(person_id) is not None:
             raise SiteError("You already have a website.")
         _check_domain(domain, person_domains)
-        check_name(name, domain, person_id)
+        check_name(name, domain, person_id, mail_domains)
         person = _person_dir(person_id)
         for sub in ("draft", "uploads", "versions"):
             (person / sub).mkdir(parents=True, exist_ok=True)
@@ -367,7 +392,8 @@ def turn_on(
 
 
 def rename(
-    person_id: str, name: str, domain: str, person_domains: list[str]
+    person_id: str, name: str, domain: str, person_domains: list[str],
+    mail_domains: list[str],
 ) -> Site:
     with _lock:
         old = get(person_id)
@@ -376,7 +402,7 @@ def rename(
         _check_domain(domain, person_domains)
         if (name, domain) == (old.name, old.domain):
             return old
-        check_name(name, domain, person_id)
+        check_name(name, domain, person_id, mail_domains)
         token = secrets.token_urlsafe(24)
         try:
             with _db() as db:
@@ -426,6 +452,13 @@ def set_bare_domain(domain: str, person_id: str | None) -> None:
                 db.execute("DELETE FROM bare_domains WHERE domain=?", (domain,))
             else:
                 _check_person(person_id)
+                clash = db.execute(
+                    "SELECT 1 FROM sites WHERE name || '.' || domain = ?", (domain,)
+                ).fetchone()
+                if clash:
+                    raise SiteError(
+                        "A person's site already uses that host name."
+                    )
                 db.execute(
                     "INSERT INTO bare_domains (domain, person_id) VALUES (?, ?) "
                     "ON CONFLICT(domain) DO UPDATE SET person_id=excluded.person_id",
@@ -521,7 +554,11 @@ def _next_number(person_id: str) -> int:
         row = db.execute(
             "SELECT MAX(version) FROM site_versions WHERE person_id=?", (person_id,)
         ).fetchone()
-    return (row[0] or 0) + 1
+    highest = row[0] or 0
+    for folder in (_person_dir(person_id) / "versions").glob("*"):
+        if folder.name.isdigit():
+            highest = max(highest, int(folder.name))
+    return highest + 1
 
 
 def _same_bytes(a: Path, b: Path) -> bool:
@@ -571,15 +608,19 @@ def _go_live(person_id: str, number: int, new_token: bool) -> None:
     """Record the version, make it live and move the links."""
     old = _require(person_id)
     token = secrets.token_urlsafe(24) if new_token else old.preview_token
-    with _db() as db:
-        db.execute(
-            "INSERT INTO site_versions (person_id, version, published_at) VALUES (?, ?, ?)",
-            (person_id, number, int(time.time())),
-        )
-        db.execute(
-            "UPDATE sites SET live_version=?, preview_token=? WHERE person_id=?",
-            (number, token, person_id),
-        )
+    try:
+        with _db() as db:
+            db.execute(
+                "INSERT INTO site_versions (person_id, version, published_at) VALUES (?, ?, ?)",
+                (person_id, number, int(time.time())),
+            )
+            db.execute(
+                "UPDATE sites SET live_version=?, preview_token=? WHERE person_id=?",
+                (number, token, person_id),
+            )
+    except BaseException:
+        shutil.rmtree(_version_dir(person_id, number), ignore_errors=True)
+        raise
     _sync_site(_require(person_id))
     if token != old.preview_token:
         _remove_link(_preview_link(old.preview_token))
