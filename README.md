@@ -126,7 +126,7 @@ From then on, they use email exactly as they did before, blissfully unaware that
 
 Every comrade gets a plot of the internet: `name.yourfamily.com`. The host adds one DNS record, `*.yourfamily.com`, pointing at the server. Each person then turns their site on from their account page and chooses its name. Site names are public, because every web certificate is listed in public logs.
 
-They can upload their own files or start from a plain page. Nothing goes live until they press Publish, and a preview is there to look at first. Earlier versions can be put back.
+They can upload their own files or start from a page in the poster style. Nothing goes live until they press Publish, and a preview is there to look at first. Earlier versions can be put back.
 
 The builder is optional. Give the setup page an OpenRouter key and people can describe the site they want, then watch the assistant write it. You pay OpenRouter, capped at $2 a month per person unless you say otherwise. Without a key, the means of production stay in their hands: they upload and publish their own pages.
 

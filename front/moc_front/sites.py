@@ -6,13 +6,19 @@ Layout in the sites volume:
     people/<person-id>/uploads/    photos the person uploaded
     people/<person-id>/versions/<n>/   each published version
     hosts/<name>.<domain>          -> ../people/<person-id>/versions/<n>
-    hosts/<domain>                 -> same, for a bare domain
+                                      or ../placeholder
+    hosts/<domain>                 -> a version, for a bare domain
     previews/<token>               -> ../people/<person-id>/draft
+    placeholder                    -> .placeholder-<random>/, the
+                                      "Under construction" page
 
-The web server reads only hosts/ and previews/. A link under hosts/ exists
-only while the site is published, not offline and allowed. Every change to a
-link writes a new link next to it and renames it over the old one, so a
-visitor never meets a missing site halfway through a change.
+The web server reads only hosts/ and previews/. A site name links to its live
+version while the site is published, online and allowed. A site that is
+allowed but not published, or published but offline, links to the shared
+placeholder. A site the host stopped has no link. A bare domain links only to
+a published, online, allowed site. Every change to a link writes a new link
+next to it and renames it over the old one, so a visitor never meets a
+missing site halfway through a change.
 
 All functions take the person ID (Stalwart's account ID). No path is built
 from a name typed by a person.
@@ -42,6 +48,9 @@ from .config import MOC_HOSTNAME, MOC_WEBMAIL_HOSTNAME
 log = logging.getLogger(__name__)
 
 SITES_ROOT = Path(os.environ.get("MOC_SITES", "/sites"))
+TEMPLATES = Path(__file__).parent / "site_templates"
+POSTER = Path(__file__).parent / "static" / "poster.webp"
+PLACEHOLDER_TARGET = "../placeholder"
 
 KEEP_VERSIONS = 20
 DEFAULT_STORAGE_MB = 50
@@ -228,6 +237,16 @@ def _host_target(site: Site) -> str:
     return f"../people/{site.person_id}/versions/{site.live_version}"
 
 
+def _name_target(site: Site) -> str | None:
+    """Where the site's own host name links: its version, the placeholder,
+    or nowhere (None) when the host stopped the site."""
+    if not site.allowed:
+        return None
+    if _serving(site):
+        return _host_target(site)
+    return PLACEHOLDER_TARGET
+
+
 def _host_link(site: Site) -> Path:
     return SITES_ROOT / "hosts" / f"{site.name}.{site.domain}"
 
@@ -239,8 +258,9 @@ def _preview_link(token: str) -> Path:
 def _sync_site(site: Site) -> None:
     """Make the links under hosts/ for this person's site match the database."""
     link = _host_link(site)
-    if _serving(site):
-        _replace_link(link, _host_target(site))
+    target = _name_target(site)
+    if target is not None:
+        _replace_link(link, target)
     else:
         _remove_link(link)
     if site.allowed:
@@ -270,19 +290,49 @@ def _sync_bare(domain: str) -> None:
         _remove_link(link)
 
 
+def _write_placeholder() -> None:
+    """Write the shared "Under construction" page fresh from the templates.
+
+    The files go into a new folder, then the placeholder link is renamed onto
+    it, so a visitor sees the old page or the new one, never a missing page.
+    """
+    folder = SITES_ROOT / f".placeholder-{secrets.token_hex(6)}"
+    try:
+        folder.mkdir()
+        for name in ("index.html", "style.css"):
+            shutil.copyfile(TEMPLATES / "placeholder" / name, folder / name)
+        shutil.copyfile(POSTER, folder / "poster.webp")
+        link = SITES_ROOT / "placeholder"
+        if link.is_dir() and not link.is_symlink():
+            shutil.rmtree(link)
+        _replace_link(link, folder.name)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    for old in SITES_ROOT.glob(".placeholder-*"):
+        if old.name != folder.name:
+            shutil.rmtree(old, ignore_errors=True)
+
+
 def rebuild_links() -> None:
-    """Remake every link under hosts/ and previews/ from the database."""
+    """Remake the placeholder and every link under hosts/ and previews/ from
+    the database."""
     for sub in ("people", "hosts", "previews"):
         (SITES_ROOT / sub).mkdir(parents=True, exist_ok=True)
     with _lock:
+        try:
+            _write_placeholder()
+        except OSError as err:
+            log.warning("Placeholder page not written: %s", err)
         hosts: dict[str, str] = {}
         previews: dict[str, str] = {}
         sites = {s.person_id: s for s in _all_sites()}
         for site in sites.values():
             if site.allowed:
                 previews[site.preview_token] = f"../people/{site.person_id}/draft"
-            if _serving(site):
-                hosts[f"{site.name}.{site.domain}"] = _host_target(site)
+            target = _name_target(site)
+            if target is not None:
+                hosts[f"{site.name}.{site.domain}"] = target
         for domain, owner in _bare_rows():
             site = sites.get(owner)
             if _bare_serving(domain, site):
@@ -380,24 +430,17 @@ def host_allowed(hostname: str) -> bool:
 
 # ---------------------------------------------------------------- site life
 
-_STARTER_CSS = """\
-body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.5; }
-"""
-
-
 def _write_starter(person_id: str, display_name: str) -> None:
+    """Write the first draft: the poster page with the person's name."""
     draft = _person_dir(person_id) / "draft"
+    starter = TEMPLATES / "starter"
     heading = html.escape(display_name.strip() or "My site")
+    page = (starter / "index.html").read_text(encoding="utf-8")
     (draft / "index.html").write_text(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
-        "<meta charset=\"utf-8\">\n"
-        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-        f"<title>{heading}</title>\n"
-        "<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n"
-        f"<h1>{heading}</h1>\n<p>This site is being built.</p>\n</body>\n</html>\n",
-        encoding="utf-8",
+        page.replace("{{name}}", heading), encoding="utf-8"
     )
-    (draft / "style.css").write_text(_STARTER_CSS, encoding="utf-8")
+    shutil.copyfile(starter / "style.css", draft / "style.css")
+    shutil.copyfile(POSTER, draft / "poster.webp")
 
 
 def turn_on(

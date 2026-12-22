@@ -1,0 +1,119 @@
+/* Paper, inks and lettering from the Means of Correspondence poster. */
+:root {
+  --paper: #f4ecd8;
+  --sheet: #fffbef;
+  --flag: #c41e1a;
+  --navy: #182766;
+  --ink: #141a33;
+  --display: Impact, Haettenschweiler, "Arial Narrow Bold", "Franklin Gothic Bold", "Helvetica Neue Condensed Bold", sans-serif;
+  --text: Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
+  --gutter: clamp(1.25rem, 5vw, 3rem);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+  background: var(--paper);
+  font: 1.25rem/1.5 var(--text);
+  overflow-wrap: anywhere;
+}
+
+main {
+  flex: 1;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 32rem) minmax(0, 22rem);
+  gap: clamp(2.5rem, 7vw, 6rem);
+  align-items: center;
+  justify-content: center;
+  padding: clamp(2.5rem, 6vw, 5rem) var(--gutter);
+}
+/* Sky-blue rays, as behind the poster's envelope. */
+main::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: repeating-linear-gradient(115deg, transparent 0 34px, rgb(120 174 220 / .28) 34px 58px);
+  -webkit-mask-image: linear-gradient(to left, black 15%, transparent 85%);
+  mask-image: linear-gradient(to left, black 15%, transparent 85%);
+}
+
+h1 {
+  margin: 0 0 1.4rem;
+  width: fit-content;
+  max-width: 96%;
+  color: var(--navy);
+  font: 400 clamp(2.5rem, 6vw, 4.25rem)/1 var(--display);
+  overflow-wrap: break-word;
+  text-transform: uppercase;
+  letter-spacing: .01em;
+  transform: skewX(-8deg);
+  text-shadow: 2px 2px var(--paper), 4px 4px var(--flag);
+}
+p { margin: 0; max-width: 32ch; color: var(--navy); }
+
+/* Construction tape in the flag's red. */
+.tape {
+  height: 14px;
+  width: min(100%, 22rem);
+  margin-top: 2rem;
+  background: repeating-linear-gradient(-45deg, var(--flag) 0 14px, var(--paper) 14px 28px);
+  border-block: 2px solid var(--navy);
+}
+
+/* The poster as a postage stamp, with a postmark over its corner. */
+.stamp { position: relative; justify-self: center; width: 100%; max-width: 22rem; transform: rotate(4deg); }
+.stamp img {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 14px;
+  background: var(--sheet);
+  -webkit-mask: linear-gradient(black 0 0) center / calc(100% - 10px) calc(100% - 10px) no-repeat,
+                radial-gradient(circle, transparent 3px, black 3.6px) -5px -5px / 10px 10px;
+  mask: linear-gradient(black 0 0) center / calc(100% - 10px) calc(100% - 10px) no-repeat,
+        radial-gradient(circle, transparent 3px, black 3.6px) -5px -5px / 10px 10px;
+  filter: drop-shadow(7px 7px 0 var(--navy));
+}
+.stamp svg {
+  position: absolute;
+  width: 62%;
+  left: -34%;
+  bottom: 6%;
+  color: var(--navy);
+  opacity: .8;
+  transform: rotate(-17deg);
+}
+
+footer {
+  background: var(--navy);
+  color: var(--paper);
+  border-top: 6px solid var(--flag);
+  padding: 1.2rem var(--gutter);
+  text-align: center;
+  font: italic 400 clamp(1.1rem, 2.4vw, 1.6rem)/1.2 var(--display);
+  text-transform: uppercase;
+  letter-spacing: .025em;
+}
+
+@media (max-width: 760px) {
+  main { grid-template-columns: minmax(0, 1fr); gap: 2.5rem; align-content: center; text-align: center; }
+  main::before {
+    -webkit-mask-image: radial-gradient(ellipse at top right, black, transparent 78%);
+    mask-image: radial-gradient(ellipse at top right, black, transparent 78%);
+  }
+  .stamp { order: -1; max-width: min(56vw, 13rem); }
+  .stamp svg { width: 70%; left: -42%; }
+  h1, p, .tape { margin-inline: auto; }
+}
+@media (max-width: 400px) {
+  body { font-size: 1.1rem; }
+  .stamp svg { display: none; }
+}

@@ -105,12 +105,13 @@ A new Docker volume, `sites`, is mounted read and write in the front and read-on
 people/<person-id>/draft/            the files being edited
 people/<person-id>/uploads/          photos the person uploaded
 people/<person-id>/versions/<n>/     each published version
-hosts/<name>.<domain>                link to people/<person-id>/versions/<n>
-hosts/<domain>                       the same, for a bare domain
+hosts/<name>.<domain>                link to people/<person-id>/versions/<n>, or to placeholder
+hosts/<domain>                       link to a version, for a bare domain
 previews/<token>                     link to people/<person-id>/draft
+placeholder                          the shared "Under construction" page
 ```
 
-Caddy reads only `hosts/` and `previews/`. A link under `hosts/` exists only while the site is published, not offline and allowed, so the web server needs no list of sites. The front writes each link next to the old one and renames it into place, so a visitor never meets a missing site halfway through a change. When the front starts, it makes the links again from its database (`rebuild_links()`), so a restore needs nothing else.
+Caddy reads only `hosts/` and `previews/`, so the web server needs no list of sites. A site name links to its live version while the site is published, online and allowed. A site that is allowed but not published yet, or published but offline, links to `placeholder`: a page in the poster style that says "Under construction" and shows no site name, because one folder serves every site. A site the host stopped has no link and answers 404. A bare domain links only to a published, online site. The front writes `placeholder` fresh from its templates on every start, so an update changes it. The front writes each link next to the old one and renames it into place, so a visitor never meets a missing site halfway through a change. When the front starts, it makes the links again from its database (`rebuild_links()`), so a restore needs nothing else.
 
 The person ID is Stalwart's account ID, never a name typed by anyone, so no path is built from user input. File names inside a site are checked against a fixed pattern: lower-case letters, digits, `-`, `_`, `.` and `/`, no `..`, no leading dot, at most 4 folder levels.
 
