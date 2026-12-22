@@ -635,6 +635,7 @@ def domain_remove(request: Request, name: str, token: str = Form("")):
     except StalwartError:
         return domain_page(request, name, 502, errors=[MSG_STALWART])
     auth.get_store().delete(ARRIVAL_PREFIX + name)
+    sites.set_bare_domain(name, None)
     notes = ["Domain removed."]
     key = auth.get_store().get(API_KEY_SETTING)
     if key:
@@ -1262,7 +1263,12 @@ def proxy_check(rows: list[dict]) -> str:
     return f"{live} did not answer. {MSG_PROXY_NAMES}"
 
 
-def websites_page(request: Request, status: int = 200, errors=(), model_value: str | None = None):
+def websites_page(
+    request: Request, status: int = 200, errors=(), model_value: str | None = None,
+    lookups: bool = True,
+):
+    """lookups=False skips the calls to OpenRouter and the site check (for a
+    page shown again after a refused form)."""
     store = auth.get_store()
     key_saved = bool(store.get(builder.KEY_SETTING))
     model = store.get(builder.MODEL_SETTING) or ""
@@ -1293,10 +1299,10 @@ def websites_page(request: Request, status: int = 200, errors=(), model_value: s
         key_saved=key_saved,
         model=model,
         model_value=model_value if model_value is not None else (model or builder.DEFAULT_MODEL),
-        key_line=key_line() if key_saved else "",
+        key_line=key_line() if key_saved and lookups else "",
         default_cap=dollars(builder.default_cap_cents() / 100),
         rows=rows,
-        proxy_line=proxy_check(rows) if MOC_MODE == "behind-proxy" else "",
+        proxy_line=proxy_check(rows) if MOC_MODE == "behind-proxy" and lookups else "",
         errors=list(errors),
     )
 
@@ -1316,17 +1322,18 @@ def websites_key(request: Request, key: str = Form(""), model: str = Form(""), t
     if not MODEL_RE.match(model):
         return websites_page(
             request, 400, errors=[f"Enter a model name such as {builder.DEFAULT_MODEL}."],
-            model_value=model[:200],
+            model_value=model[:200], lookups=False,
         )
     if key:
         if len(key) > 300 or any(c.isspace() for c in key) or not key.isascii():
             return websites_page(
                 request, 400, errors=["That does not look like an OpenRouter key."],
-                model_value=model,
+                model_value=model, lookups=False,
             )
         store.set(builder.KEY_SETTING, key)
     elif not store.get(builder.KEY_SETTING):
-        return websites_page(request, 400, errors=["Paste an OpenRouter key."], model_value=model)
+        return websites_page(request, 400, errors=["Paste an OpenRouter key."], model_value=model,
+                             lookups=False)
     store.set(builder.MODEL_SETTING, model)
     request.session["flash"] = ["Key saved." if key else "Model saved."]
     return RedirectResponse("/setup/websites", status_code=303)
@@ -1338,7 +1345,7 @@ def websites_cap(request: Request, dollars: str = Form(""), token: str = Form(""
     auth.check_form_token(request, token)
     cents = parse_dollars(dollars)
     if cents is None:
-        return websites_page(request, 400, errors=[MSG_DOLLARS])
+        return websites_page(request, 400, errors=[MSG_DOLLARS], lookups=False)
     auth.get_store().set(builder.CAP_SETTING, str(cents))
     request.session["flash"] = ["Spending limit saved."]
     return RedirectResponse("/setup/websites", status_code=303)

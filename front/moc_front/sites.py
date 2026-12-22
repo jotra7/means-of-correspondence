@@ -254,11 +254,17 @@ def _sync_site(site: Site) -> None:
             _sync_bare(domain)
 
 
+def _bare_serving(domain: str, site: Site | None) -> bool:
+    """A bare domain shows a site only while that site is served and is on
+    the same domain."""
+    return site is not None and site.domain == domain and _serving(site)
+
+
 def _sync_bare(domain: str) -> None:
     link = SITES_ROOT / "hosts" / domain
     owner = dict(_bare_rows()).get(domain)
     site = get(owner) if owner else None
-    if site is not None and _serving(site):
+    if _bare_serving(domain, site):
         _replace_link(link, _host_target(site))
     else:
         _remove_link(link)
@@ -279,7 +285,7 @@ def rebuild_links() -> None:
                 hosts[f"{site.name}.{site.domain}"] = _host_target(site)
         for domain, owner in _bare_rows():
             site = sites.get(owner)
-            if site is not None and _serving(site):
+            if _bare_serving(domain, site):
                 hosts[domain] = _host_target(site)
         # Write first, then delete what is stale, so nothing a visitor can
         # reach goes missing in between.
@@ -358,7 +364,8 @@ def host_allowed(hostname: str) -> bool:
     with _db() as db:
         row = db.execute(
             "SELECT 1 FROM bare_domains b JOIN sites s ON s.person_id=b.person_id "
-            "WHERE b.domain=? AND s.allowed=1 AND s.name IS NOT NULL",
+            "WHERE b.domain=? AND s.allowed=1 AND s.name IS NOT NULL "
+            "AND s.domain=b.domain",
             (hostname,),
         ).fetchone()
         if row:
@@ -451,6 +458,15 @@ def rename(
                 )
         except sqlite3.IntegrityError:
             raise SiteError("That name is already taken. Choose another.") from None
+        # A bare domain the site has left no longer shows it.
+        left = [d for d, owner in _bare_rows() if owner == person_id and d != domain]
+        with _db() as db:
+            db.execute(
+                "DELETE FROM bare_domains WHERE person_id=? AND domain<>?",
+                (person_id, domain),
+            )
+        for bare in left:
+            _remove_link(SITES_ROOT / "hosts" / bare)
         new = get(person_id)
         _sync_site(new)  # new links first
         _remove_link(_host_link(old))
