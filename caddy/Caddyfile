@@ -20,15 +20,18 @@
 
 (site_serve) {
 	# A folder address without the last slash (/about) goes to /about/ when
-	# the folder has an index.html.
+	# the folder has an index.html. The redirect is a full address on the
+	# same host, and a path starting with // or holding a backslash gets
+	# none, so it can never send a visitor to another site.
 	@folder {
 		not path */
 		not path_regexp \.(html|css|png|jpg|jpeg|gif|webp|svg|ico|woff2|txt)$
+		not expression `{http.request.orig_uri.path}.startsWith('//') || {http.request.orig_uri.path}.contains('\\')`
 		file {
 			try_files {path}/index.html
 		}
 	}
-	redir @folder {http.request.orig_uri.path}/ 308
+	redir @folder https://{http.request.host}{http.request.orig_uri.path}/ 308
 
 	# Only these file types, or a folder (served as its index.html).
 	@notserved {
