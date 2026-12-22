@@ -39,6 +39,59 @@
 	request_header -X-Moc-Proxy-Secret
 }
 
+(site_files) {
+	# Personal sites. Only a single safe name matches (no upper case, no dots
+	# at the ends, no slash), so a Host header cannot reach outside
+	# /sites/hosts. Each name in /sites/hosts is a symlink the front makes and
+	# removes.
+	@site expression `{http.request.host}.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$')`
+	handle @site {
+		header Content-Security-Policy "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+		header X-Content-Type-Options nosniff
+		header Referrer-Policy no-referrer
+
+		# Only these file types, or a folder (served as its index.html).
+		@notserved {
+			not path */
+			not path_regexp \.(html|css|png|jpg|jpeg|gif|webp|svg|ico|woff2|txt)$
+		}
+		handle @notserved {
+			respond "Not found." 404
+		}
+
+		# Preview links: the first part of the path is the token.
+		handle_path /.draft/* {
+			root * /sites/previews
+			file_server {
+				index index.html
+			}
+		}
+		handle {
+			root * /sites/hosts/{http.request.host}
+			file_server {
+				index index.html
+			}
+		}
+	}
+	handle {
+		respond "Not found." 404
+	}
+}
+
+# Any other name: sites. The web server holds the certificates and passes
+# every name here. The check route is answered without the secret: it
+# reveals only names already in public certificate logs.
+http://:8480 {
+	route {
+		handle /moc-site-check {
+			rewrite * /internal/sites/allowed?{query}
+			reverse_proxy front:8000
+		}
+		import from_web_server
+		import site_files
+	}
+}
+
 # Mail hostname
 http://{$MOC_HOSTNAME}:8480 {
 	route {

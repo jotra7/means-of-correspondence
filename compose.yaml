@@ -87,6 +87,7 @@ services:
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
+      - sites:/sites:ro
     depends_on: [stalwart, front, roundcube]
     networks:
       moc:

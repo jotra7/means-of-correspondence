@@ -10,6 +10,51 @@
 {
 	# Caddy's own admin API stays inside the container.
 	admin off
+
+	# A certificate is only issued for a name the front says is a site
+	# (or a bare domain the host chose).
+	on_demand_tls {
+		ask http://front:8000/internal/sites/allowed
+	}
+}
+
+(site_files) {
+	# Personal sites. Only a single safe name matches (no upper case, no dots
+	# at the ends, no slash), so a Host header cannot reach outside
+	# /sites/hosts. Each name in /sites/hosts is a symlink the front makes and
+	# removes.
+	@site expression `{http.request.host}.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$')`
+	handle @site {
+		header Content-Security-Policy "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+		header X-Content-Type-Options nosniff
+		header Referrer-Policy no-referrer
+
+		# Only these file types, or a folder (served as its index.html).
+		@notserved {
+			not path */
+			not path_regexp \.(html|css|png|jpg|jpeg|gif|webp|svg|ico|woff2|txt)$
+		}
+		handle @notserved {
+			respond "Not found." 404
+		}
+
+		# Preview links: the first part of the path is the token.
+		handle_path /.draft/* {
+			root * /sites/previews
+			file_server {
+				index index.html
+			}
+		}
+		handle {
+			root * /sites/hosts/{http.request.host}
+			file_server {
+				index index.html
+			}
+		}
+	}
+	handle {
+		respond "Not found." 404
+	}
 }
 
 # Port 80: Stalwart answers ACME challenges, everything else goes to HTTPS.
@@ -58,6 +103,28 @@ http://{$MOC_WEBMAIL_HOSTNAME} {
 		header Content-Security-Policy "frame-ancestors 'none'"
 		reverse_proxy front:8000
 	}
+}
+
+# Port 80, any other name: sites. Matching names go to HTTPS.
+http:// {
+	@site expression `{http.request.host}.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$')`
+	handle @site {
+		redir https://{host}{uri} permanent
+	}
+	handle {
+		respond "Not found." 404
+	}
+}
+
+# Port 443, any other name: sites, with a certificate made on first request.
+https:// {
+	tls {
+		on_demand
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+	import site_files
 }
 
 # Port 443, webmail hostname

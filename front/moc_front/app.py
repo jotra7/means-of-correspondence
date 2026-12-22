@@ -1389,6 +1389,17 @@ def webmail_name(request: Request, address: str = Form("")):
     return PlainTextResponse(person.display_name.strip()[:200])
 
 
+@app.get("/internal/sites/allowed")
+def sites_allowed(request: Request, domain: str = ""):
+    """Caddy asks this before it gets a certificate for a name. 200 for a site
+    a person turned on or a domain the host chose, 404 for anything else.
+    """
+    sso.check_caddy(request)
+    if not sites.host_allowed(domain):
+        raise HTTPException(404, "Not found.")
+    return PlainTextResponse("ok")
+
+
 @app.get("/me", response_class=HTMLResponse)
 def me(request: Request):
     person = signed_in_person(request, get_stalwart())

@@ -24,6 +24,7 @@ services:
     volumes: !override
       - ./caddy/Caddyfile.behind-proxy:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
+      - sites:/sites:ro
 
 networks:
   moc:
