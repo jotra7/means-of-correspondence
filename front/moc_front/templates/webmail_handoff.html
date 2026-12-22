@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signing in · Means of Correspondence</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main>
+<div class="content">
+<h1>Signing in</h1>
+<form method="post" action="{{ webmail }}/?_task=login&amp;_action=moc-signin">
+<input type="hidden" name="moc_code" value="{{ code }}">
+<button type="submit">Continue to my account</button>
+</form>
+</div>
+</main>
+<script nonce="{{ nonce }}">document.forms[0].submit()</script>
+</body>
+</html>

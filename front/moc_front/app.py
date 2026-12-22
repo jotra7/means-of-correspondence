@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import secrets
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -17,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import apple_profile, arrival, auth, dns_check, notices, sender
+from . import apple_profile, arrival, auth, dns_check, notices, sender, sso
 from .config import (
     MOC_HOSTNAME,
     MOC_POSTMASTER_SECRET,
@@ -50,10 +51,13 @@ if not MOC_SECRET_KEY:
 async def lifespan(_app: FastAPI):
     """Run the delivery failure checker while the front is up."""
     task = asyncio.create_task(notices.run_forever())
+    cleanup = asyncio.create_task(sso.discard_expired())
     try:
         yield
     finally:
         task.cancel()
+        cleanup.cancel()
+        await asyncio.gather(task, cleanup, return_exceptions=True)
 
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -900,6 +904,7 @@ def person_disable(request: Request, person_id: str, token: str = Form("")):
         st.clear_password(person.id)
     except StalwartError:
         return person_page(request, person.id, 502, errors=[MSG_STALWART])
+    auth.get_store().revoke_person(person.id)
     request.session["flash"] = [
         "Disabled. They cannot sign in. Mail sent to them is still kept."
     ]
@@ -976,6 +981,7 @@ def person_delete(
         st.destroy_person(person.id)
     except StalwartError:
         return person_page(request, person.id, 502, errors=[MSG_STALWART])
+    auth.get_store().revoke_person(person.id)
     notes = [MSG_REMOVED]
     try:
         default, overrides, stored = read_limits(st)
@@ -1074,7 +1080,7 @@ def unblock_reload(request: Request, token: str = Form("")):
 # ---- invite page and person page ---------------------------------------------
 
 PERSON_KEY = "person"
-PERSON_SECONDS = 60 * 60
+PERSON_SECONDS = sso.LIFETIME
 MSG_LINK_EXPIRED = (
     "This link has expired or was already used."
     " Ask the person who invited you for a new one."
@@ -1168,18 +1174,99 @@ def invite_accept(
         st.set_password(person.id, password)
     except StalwartError:
         return page(request, "invite.html", status=502, failed=True, message=MSG_LINK_FAILED)
-    start_person_session(request, person.address, person.id)
-    return RedirectResponse("/me", status_code=303)
+    auth.get_store().revoke_person(person.id)
+    return member_login(request, person, password)
 
 
-def start_person_session(request: Request, address: str, person_id: str) -> None:
-    # Holds the address, the mail server's account id for it, and when the
-    # session began. The host's sign-in, if any, is left alone.
+def end_person_session(request: Request) -> None:
+    previous = request.session.pop(PERSON_KEY, None)
+    request.session.pop("webmail_handoff", None)
+    if previous and previous.get("link"):
+        auth.get_store().revoke_link(previous["link"])
+
+
+def start_person_session(request: Request, handoff: sso.Handoff) -> None:
+    # Rotate only the member identity. A host sign-in remains independent.
+    end_person_session(request)
     request.session[PERSON_KEY] = {
-        "address": address.lower(),
-        "id": person_id,
+        "address": handoff.address.lower(),
+        "id": handoff.person_id,
         "since": int(time.time()),
+        "link": handoff.link,
     }
+
+
+def member_login(request: Request, person, password: str) -> RedirectResponse:
+    link = auth.get_store().new_link(person.id, PERSON_SECONDS)
+    handoff = sso.Handoff(person.address, person.id, link, password)
+    start_person_session(request, handoff)
+    request.session["webmail_handoff"] = sso.issue(handoff)
+    return RedirectResponse("/me/sso", status_code=303)
+
+
+@app.get("/me/sso")
+def open_webmail_session(request: Request):
+    code = request.session.pop("webmail_handoff", None)
+    if not code or not session_identity(request):
+        return RedirectResponse("/me", status_code=303)
+    nonce = secrets.token_urlsafe(24)
+    return templates.TemplateResponse(
+        request, "webmail_handoff.html",
+        {"code": code, "webmail": sso.WEBMAIL, "nonce": nonce},
+        headers={
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "origin",
+            "Content-Security-Policy": (
+                f"default-src 'none'; style-src 'self'; script-src 'nonce-{nonce}'; "
+                f"form-action {sso.WEBMAIL} 'self'; base-uri 'none'; frame-ancestors 'none'"
+            ),
+        },
+    )
+
+
+@app.post("/internal/sso/redeem")
+def webmail_redeem(request: Request, code: str = Form("")):
+    sso.check_peer(request)
+    handoff = sso.take(code, for_webmail=True)
+    return sso.response(address=handoff.address, password=handoff.password,
+                        link=handoff.link, person_id=handoff.person_id)
+
+
+@app.post("/internal/sso/issue")
+def webmail_issue(request: Request, address: str = Form("")):
+    """Roundcube sends the username from a successful IMAP login."""
+    sso.check_peer(request)
+    try:
+        person = get_stalwart().find_by_address(address)
+    except StalwartError:
+        raise HTTPException(502, MSG_CHECK_FAILED)
+    if not person or is_hidden(person) or not person.has_password:
+        raise HTTPException(403, MSG_NO_MATCH)
+    link = auth.get_store().new_link(person.id, PERSON_SECONDS)
+    code = sso.issue(sso.Handoff(person.address, person.id, link))
+    return sso.response(code=code, link=link, person_id=person.id)
+
+
+@app.post("/me/sso")
+def complete_member_session(request: Request, moc_code: str = Form("")):
+    if request.headers.get("origin") != sso.WEBMAIL:
+        raise HTTPException(403, auth.MSG_EXPIRED)
+    handoff = sso.take(moc_code, for_webmail=False)
+    start_person_session(request, handoff)
+    return RedirectResponse(f"{sso.WEBMAIL}/?_task=mail&_moc=continue", status_code=303)
+
+
+@app.post("/internal/sso/check")
+def webmail_session(request: Request, link: str = Form(""), person_id: str = Form("")):
+    sso.check_peer(request)
+    return sso.response(active=auth.get_store().link_active(link, person_id))
+
+
+@app.post("/internal/sso/logout")
+def webmail_logout(request: Request, link: str = Form("")):
+    sso.check_peer(request)
+    auth.get_store().revoke_link(link)
+    return sso.response(active=False)
 
 
 def session_identity(request: Request) -> tuple[str, str] | None:
@@ -1195,7 +1282,10 @@ def session_identity(request: Request) -> tuple[str, str] | None:
     ):
         request.session.pop(PERSON_KEY, None)
         return None
-    if not 0 <= time.time() - since < PERSON_SECONDS:
+    if (
+        not 0 <= time.time() - since < PERSON_SECONDS
+        or not auth.get_store().link_active(value.get("link", ""), person_id)
+    ):
         request.session.pop(PERSON_KEY, None)
         return None
     return address, person_id
@@ -1255,9 +1345,6 @@ def me_page(request: Request, person, status: int = 200, **context):
     )
 
 
-WEBMAIL_ADDRESS = "10.213.71.4"
-
-
 @app.post("/internal/webmail-login-check")
 def webmail_login_check(request: Request, client: str = Form("")):
     """Called by webmail's own container before every sign-in is tried.
@@ -1269,8 +1356,7 @@ def webmail_login_check(request: Request, client: str = Form("")):
     not come through Caddy, so request.client is the real peer. Caddy answers
     404 to /internal/* from outside.
     """
-    if not request.client or request.client.host != WEBMAIL_ADDRESS:
-        raise HTTPException(status_code=404, detail="Not found.")
+    sso.check_peer(request)
     try:
         address = str(ipaddress.ip_address(client.strip()))
     except ValueError:
@@ -1291,8 +1377,7 @@ def webmail_name(request: Request, address: str = Form("")):
     out with an address and no name. Empty when there is none. Only webmail's
     fixed address may call this.
     """
-    if not request.client or request.client.host != WEBMAIL_ADDRESS:
-        raise HTTPException(status_code=404, detail="Not found.")
+    sso.check_peer(request)
     person = get_stalwart().find_by_address(address)
     if not person or is_hidden(person):
         return PlainTextResponse("")
@@ -1304,7 +1389,10 @@ def me(request: Request):
     person = signed_in_person(request, get_stalwart())
     if not person:
         return page(request, "me_login.html")
-    return me_page(request, person)
+    notices = []
+    if request.query_params.get("webmail") == "unavailable":
+        notices.append("You signed in here, but webmail could not sign you in. Try opening webmail again.")
+    return me_page(request, person, notices=notices)
 
 
 @app.post("/me/login", response_class=HTMLResponse)
@@ -1342,14 +1430,13 @@ def me_login(
     if not person or is_hidden(person):
         return refuse()
     auth.release_attempt(attempt)
-    start_person_session(request, person.address, person.id)
-    return RedirectResponse("/me", status_code=303)
+    return member_login(request, person, password)
 
 
 @app.post("/me/signout")
 def me_signout(request: Request, token: str = Form("")):
     auth.check_form_token(request, token)
-    request.session.pop(PERSON_KEY, None)
+    end_person_session(request)
     return RedirectResponse("/me", status_code=303)
 
 
@@ -1399,7 +1486,8 @@ def me_password(
     request.session["flash"] = [
         "Password changed. Your devices ask for the new password the next time they check for mail."
     ]
-    return RedirectResponse("/me", status_code=303)
+    auth.get_store().revoke_person(person.id)
+    return member_login(request, person, password)
 
 
 @app.post("/me/share", response_class=HTMLResponse)

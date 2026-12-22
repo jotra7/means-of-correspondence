@@ -1,7 +1,7 @@
 """SQLite store.
 
 Holds only what the front owns: the host password hash, the setup code hash,
-invite links, reported delivery failures and sign-in attempts.
+invite links, reported delivery failures, linked sign-ins and attempts.
 """
 
 from __future__ import annotations
@@ -35,6 +35,38 @@ class Store:
             db.execute(
                 "CREATE INDEX IF NOT EXISTS login_failures_client ON login_failures (client)"
             )
+
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS member_links (link_hash TEXT PRIMARY KEY, "
+                "person_id TEXT NOT NULL, expires_at INTEGER NOT NULL)"
+            )
+
+    def new_link(self, person_id: str, lifetime: int) -> str:
+        link = secrets.token_urlsafe(32)
+        now = int(time.time())
+        with self._connect() as db:
+            db.execute("DELETE FROM member_links WHERE expires_at <= ?", (now,))
+            db.execute(
+                "INSERT INTO member_links VALUES (?, ?, ?)",
+                (hashlib.sha256(link.encode()).hexdigest(), person_id, now + lifetime),
+            )
+        return link
+
+    def link_active(self, link: str, person_id: str) -> bool:
+        with self._connect() as db:
+            return db.execute(
+                "SELECT 1 FROM member_links WHERE link_hash=? AND person_id=? AND expires_at>?",
+                (hashlib.sha256(link.encode()).hexdigest(), person_id, int(time.time())),
+            ).fetchone() is not None
+
+    def revoke_link(self, link: str) -> None:
+        with self._connect() as db:
+            db.execute("DELETE FROM member_links WHERE link_hash=?",
+                       (hashlib.sha256(link.encode()).hexdigest(),))
+
+    def revoke_person(self, person_id: str) -> None:
+        with self._connect() as db:
+            db.execute("DELETE FROM member_links WHERE person_id=?", (person_id,))
 
     def _connect(self) -> sqlite3.Connection:
         # Python's default isolation level opens a transaction before each

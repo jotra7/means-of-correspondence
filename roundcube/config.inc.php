@@ -44,6 +44,10 @@ $config['trusted_host_patterns'] = [preg_quote(getenv('MOC_WEBMAIL_HOSTNAME'), '
 // have signed in before. The moc_limit plugin asks the front to count every
 // sign-in per client address (10 in 15 minutes).
 $config['login_rate_limit'] = 3;
+// A member sign-in lasts an hour on both sites. Run the handoff before
+// moc_limit so a login from the member form is counted by webmail too.
+$config['session_lifetime'] = 60;
+$config['plugins'][] = 'moc_sso';
 $config['plugins'][] = 'moc_limit';
 
 // Vacation replies on. Forwarding off: no Forward page, no redirect action in

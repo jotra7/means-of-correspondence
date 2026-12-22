@@ -61,6 +61,7 @@ services:
     volumes:
       - roundcube-data:/var/roundcube/db
       - ./roundcube/config.inc.php:/var/roundcube/config/moc.inc.php:ro
+      - ./roundcube/plugins/moc_sso:/var/www/html/plugins/moc_sso:ro
       - ./roundcube/plugins/moc_limit:/var/www/html/plugins/moc_limit:ro
       - ./roundcube/skins/moc:/var/www/html/skins/moc:ro
     depends_on: [stalwart]

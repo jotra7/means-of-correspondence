@@ -30,6 +30,14 @@ An existing open source mail server (Stalwart) with a friendly front, installed 
 - A small new web application (the front) gives the host a setup page and gives each person an invite page.
 - An existing open source webmail (Roundcube) is included for reading mail in a browser. It has its own hostname (webmail. plus the mail domain's parent by default), so a page shown in webmail cannot use the host's signed-in setup session.
 
+### Member sign-in
+
+The account page and Roundcube keep their own host-only cookies. A successful sign-in on either site starts a pair of member sessions with a one-hour deadline. The host sign-in remains independent. Roundcube checks the pair with the front before serving signed-in pages. Signing out revokes that pair. Changing or resetting a password, disabling a person or removing them revokes all their pairs.
+
+The browser posts a one-use code to the other site. The receiving site requires the configured source origin. Codes expire in 30 seconds and stay out of URLs. When sign-in starts on the account page, the single front process holds the pending mail password in memory until redemption or expiry. Roundcube redeems the code over the private Docker network and runs its normal IMAP login. In the other direction, Roundcube supplies the username from the authenticated mail session and the front looks up the member in Stalwart.
+
+Keep the front on one worker, keep the service network private and keep `/internal/*` blocked at the proxy. The front accepts the internal exchange only from the fixed Roundcube address. Restarting the front discards unfinished handoffs. SQLite keeps only a hash of each link with the account ID and expiry.
+
 ### What the host does
 
 1. Rents a small server and points one name at it, for example `mail.ourfamily.com`.
@@ -113,7 +121,7 @@ A person who forgets their password asks the host, who sends a new one-time link
 - Stalwart, unmodified, in a container. It is the only place mail, domains, people and passwords live.
 - The front, a small Python web application (Claude's call, because John's existing mail code is Python). It serves the setup page and invite pages and calls Stalwart's management API and SMTP2GO's API.
 - Roundcube, unmodified, in a container, signed in with the person's own address and password.
-- A small store for the front (SQLite): the host's login, unused invite links, settings, and a record of delivery failures already reported. Nothing in it duplicates what Stalwart holds.
+- A small store for the front (SQLite): the host's login, unused invite links, settings, linked sign-in hashes and a record of delivery failures already reported. Nothing in it duplicates what Stalwart holds.
 - Docker Compose ties them together. The mail hostname serves the setup and personal pages and the mail ports, and the webmail hostname serves Roundcube. Each gets a valid certificate automatically.
 
 ### Adding a domain

@@ -162,4 +162,6 @@ Check: the Sending section of the setup page shows today's sending. If the famil
 - Vacation replies work, forwarding does not: people can set an out-of-office reply. They cannot set automatic forwarding to another address, because the mail server runs no redirects.
 - Webmail has its own address: `/webmail` on the mail hostname sends people on to the webmail hostname, so old bookmarks keep working.
 - Webmail uses the Means of Correspondence skin by default. To change it, open **Settings → Preferences → User Interface**, choose **Elastic** or **Means of Correspondence** under **Interface skin**, then save. The choice applies only to your account.
-- **My account** opens your personal setup page in a new tab. You may need to sign in there separately.
+- Sign in once per browser at either webmail or **My account**. Use **Open webmail** on your account page or **My account** in the webmail header to switch. If your browser pauses on the sign-in page, choose **Continue**.
+- The two member sessions last up to an hour. Signing out of either ends both in that browser. An open tab can still display content it already loaded until it makes another request. Host setup has a separate sign-in and sign-out.
+- After the single sign-on update, sign in once more. When changing a password or using a replacement invitation, sign in again on other devices. Save any open drafts before updating.
