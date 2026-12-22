@@ -56,9 +56,10 @@
 		header X-Content-Type-Options nosniff
 		header Referrer-Policy no-referrer
 
-		# Preview links: the first part of the path is the token.
+		# Preview links: the first part of the path is the token. Each site's
+		# previews sit under its own host name, so a preview works only there.
 		handle_path /.draft/* {
-			root * /sites/previews
+			root * /sites/previews/{http.request.host}
 			import site_serve
 		}
 		handle {

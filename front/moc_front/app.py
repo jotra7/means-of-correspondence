@@ -876,6 +876,10 @@ def person_page(
 def site_state_text(site) -> str:
     if not site.allowed:
         return "turned off"
+    if site.offline_by_host:
+        return "offline, by you"
+    if site.lost_domain:
+        return "offline, no address on its domain"
     if site.offline:
         return "offline"
     if site.live_version is None:
@@ -1046,11 +1050,12 @@ def person_addresses(
         return person_page(request, person.id, 400, errors=[str(exc)], extras_value=extras)
     except StalwartError:
         return person_page(request, person.id, 502, errors=[MSG_STALWART], extras_value=extras)
-    # A site whose domain the person no longer has an address on goes offline.
+    # A site whose domain the person no longer has an address on goes offline
+    # and loses its links, its preview and its certificate.
     kept = {a.rsplit("@", 1)[-1].lower() for a in [person.address, *(a for a, _, _ in extra)]}
     site = sites.get(person.id)
-    if site is not None and site.domain not in kept and not site.offline:
-        sites.set_offline(person.id, True)
+    if site is not None and site.domain not in kept:
+        sites.lose_domain(person.id)
     request.session["flash"] = ["Extra addresses saved."]
     return RedirectResponse(f"/setup/people/{person.id}", status_code=303)
 
@@ -1132,8 +1137,8 @@ def person_site(
                     errors=[f"They no longer have an address on {site.domain}. They need to choose another domain first."],
                 )
         # The host's offline also gives the draft a new preview link, so the
-        # old one stops.
-        sites.set_offline(person.id, action == "offline", new_token=action == "offline")
+        # old one stops, and the person cannot put the site back online.
+        sites.set_offline(person.id, action == "offline", by_host=True)
         message = (
             "Their website is offline. Its files are kept."
             if action == "offline"
@@ -1740,7 +1745,8 @@ def site_context(person) -> dict:
         context["cap"] = dollars(builder.cap_cents(person.id) / 100)
     host = f"{site.name}.{site.domain}"
     context["site_url"] = f"https://{host}/"
-    context["preview_url"] = f"https://{host}/.draft/{site.preview_token}/"
+    if not site.lost_domain:
+        context["preview_url"] = f"https://{host}/.draft/{site.preview_token}/"
     context["site_lost_domain"] = site.domain not in domains
     context["usage_mb"] = round(sites.usage_bytes(person.id) / (1024 * 1024), 1)
     context["limit_mb"] = sites.storage_limit(person.id) // (1024 * 1024)
@@ -1749,7 +1755,9 @@ def site_context(person) -> dict:
             {"name": p["name"], "kb": max(1, round(p["bytes"] / 1024))}
             for p in uploads.list_uploads(person.id, sizes=False)
         ]
-    if site.offline:
+    if site.offline_by_host:
+        context["site_state"] = "offline, taken offline by your host"
+    elif site.offline:
         context["site_state"] = "offline"
     elif site.live_version is None:
         context["site_state"] = "draft, not published yet"
@@ -2090,8 +2098,11 @@ def me_site_rename(
         )
         if (site.name, site.domain) == (old.name, old.domain):
             return site_done(request, "Your website keeps its name.")
-        # A site taken offline for a lost domain comes back with a valid one.
-        if old.offline and old.domain not in person_domains(person):
+        # A site taken offline for a lost domain comes back with a valid one,
+        # unless the host took it offline.
+        if old.offline and not old.offline_by_host and (
+            old.lost_domain or old.domain not in person_domains(person)
+        ):
             sites.set_offline(person.id, False)
     except sites.SiteError as exc:
         return site_error(request, person, str(exc), site_name_value=name)
@@ -2244,7 +2255,8 @@ def builder_page(request: Request, person, site, status: int = 200, **context):
         "me_builder.html",
         status=status,
         site=site,
-        preview_url=f"https://{site.name}.{site.domain}/.draft/{site.preview_token}/",
+        preview_url=None if site.lost_domain
+        else f"https://{site.name}.{site.domain}/.draft/{site.preview_token}/",
         turns=builder.history(person.id),
         state=state,
         run_message=message if state in ("stopped", "failed") else "",

@@ -22,7 +22,9 @@
 <button type="submit">Send</button>
 </form>
 {% endif %}
+{% if preview_url %}
 <p><a class="button quiet" href="{{ preview_url }}">Preview</a></p>
+{% endif %}
 <form method="post" action="/me/site/publish">
 <input type="hidden" name="token" value="{{ token }}">
 <button type="submit">Publish</button>

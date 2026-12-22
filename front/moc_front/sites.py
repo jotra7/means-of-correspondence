@@ -8,14 +8,16 @@ Layout in the sites volume:
     hosts/<name>.<domain>          -> ../people/<person-id>/versions/<n>
                                       or ../placeholder
     hosts/<domain>                 -> a version, for a bare domain
-    previews/<token>               -> ../people/<person-id>/draft
+    previews/<name>.<domain>/<token>   -> ../../people/<person-id>/draft
     placeholder                    -> .placeholder-<random>/, the
                                       "Under construction" page
 
-The web server reads only hosts/ and previews/. A site name links to its live
+The web server reads only hosts/ and previews/. A preview link sits under the
+site's own host name, so it works only on that site's address. A site name links to its live
 version while the site is published, online and allowed. A site that is
 allowed but not published, or published but offline, links to the shared
-placeholder. A site the host stopped has no link. A bare domain links only to
+placeholder. A site the host stopped, or whose person has no address left
+on its domain, has no link and no preview. A bare domain links only to
 a published, online, allowed site. Every change to a link writes a new link
 next to it and renames it over the old one, so a visitor never meets a
 missing site halfway through a change.
@@ -98,6 +100,14 @@ class Site:
     offline: bool
     preview_token: str
     allowed: bool
+    # The host took the site offline; only the host can put it online.
+    offline_by_host: bool = False
+    # The person has no address left on the site's domain: no link, no
+    # preview and no certificate until they choose another domain.
+    lost_domain: bool = False
+
+
+MSG_HOST_OFFLINE = "Your host took your website offline. Ask them to put it back online."
 
 
 # ---------------------------------------------------------------- database
@@ -113,11 +123,17 @@ def _db():
         db.close()
 
 
-_COLUMNS = "person_id, name, domain, live_version, offline, preview_token, allowed"
+_COLUMNS = (
+    "person_id, name, domain, live_version, offline, preview_token, allowed, "
+    "offline_by_host, lost_domain"
+)
 
 
 def _site(row) -> Site:
-    return Site(row[0], row[1], row[2], row[3], bool(row[4]), row[5], bool(row[6]))
+    return Site(
+        row[0], row[1], row[2], row[3], bool(row[4]), row[5], bool(row[6]),
+        bool(row[7]), bool(row[8]),
+    )
 
 
 # A row with no name is not a site: the host stopped a person from turning a
@@ -229,7 +245,10 @@ def _remove_link(link: Path) -> None:
 
 
 def _serving(site: Site) -> bool:
-    return site.live_version is not None and not site.offline and site.allowed
+    return (
+        site.live_version is not None and not site.offline and site.allowed
+        and not site.lost_domain
+    )
 
 
 def _host_target(site: Site) -> str:
@@ -238,8 +257,8 @@ def _host_target(site: Site) -> str:
 
 def _name_target(site: Site) -> str | None:
     """Where the site's own host name links: its version, the placeholder,
-    or nowhere (None) when the host stopped the site."""
-    if not site.allowed:
+    or nowhere (None) when the host stopped the site or its domain was lost."""
+    if not site.allowed or site.lost_domain:
         return None
     if _serving(site):
         return _host_target(site)
@@ -250,8 +269,28 @@ def _host_link(site: Site) -> Path:
     return SITES_ROOT / "hosts" / f"{site.name}.{site.domain}"
 
 
-def _preview_link(token: str) -> Path:
-    return SITES_ROOT / "previews" / token
+def _has_preview(site: Site) -> bool:
+    return site.allowed and not site.lost_domain
+
+
+def _preview_rel(site: Site) -> str:
+    return f"{site.name}.{site.domain}/{site.preview_token}"
+
+
+def _preview_target(site: Site) -> str:
+    return f"../../people/{site.person_id}/draft"
+
+
+def _preview_link(site: Site) -> Path:
+    return SITES_ROOT / "previews" / _preview_rel(site)
+
+
+def _remove_preview(site: Site) -> None:
+    """Remove the site's preview link, and its host folder once empty."""
+    link = _preview_link(site)
+    _remove_link(link)
+    with contextlib.suppress(OSError):
+        link.parent.rmdir()
 
 
 def _sync_site(site: Site) -> None:
@@ -262,12 +301,10 @@ def _sync_site(site: Site) -> None:
         _replace_link(link, target)
     else:
         _remove_link(link)
-    if site.allowed:
-        _replace_link(
-            _preview_link(site.preview_token), f"../people/{site.person_id}/draft"
-        )
+    if _has_preview(site):
+        _replace_link(_preview_link(site), _preview_target(site))
     else:
-        _remove_link(_preview_link(site.preview_token))
+        _remove_preview(site)
     for domain, owner in _bare_rows():
         if owner == site.person_id:
             _sync_bare(domain)
@@ -327,8 +364,8 @@ def rebuild_links() -> None:
         previews: dict[str, str] = {}
         sites = {s.person_id: s for s in _all_sites()}
         for site in sites.values():
-            if site.allowed:
-                previews[site.preview_token] = f"../people/{site.person_id}/draft"
+            if _has_preview(site):
+                previews[_preview_rel(site)] = _preview_target(site)
             target = _name_target(site)
             if target is not None:
                 hosts[f"{site.name}.{site.domain}"] = target
@@ -342,10 +379,19 @@ def rebuild_links() -> None:
             _replace_link(SITES_ROOT / "hosts" / name, target)
         for token, target in previews.items():
             _replace_link(SITES_ROOT / "previews" / token, target)
-        for sub, wanted in (("hosts", hosts), ("previews", previews)):
-            for entry in (SITES_ROOT / sub).iterdir():
-                if entry.name not in wanted:
-                    _remove_link(entry)
+        for entry in (SITES_ROOT / "hosts").iterdir():
+            if entry.name not in hosts:
+                _remove_link(entry)
+        for entry in (SITES_ROOT / "previews").iterdir():
+            if entry.is_dir() and not entry.is_symlink():
+                for link in entry.iterdir():
+                    if f"{entry.name}/{link.name}" not in previews:
+                        _remove_link(link)
+                with contextlib.suppress(OSError):
+                    entry.rmdir()  # only when empty
+            else:
+                # A link straight under previews/ is from the first release.
+                _remove_link(entry)
         # Folders left by a publish or zip import that stopped halfway.
         for pattern in ("*/.building-*", "*/draft.new-*", "*/draft.old-*"):
             for leftover in (SITES_ROOT / "people").glob(pattern):
@@ -415,7 +461,7 @@ def host_allowed(hostname: str) -> bool:
     with _db() as db:
         row = db.execute(
             "SELECT 1 FROM bare_domains b JOIN sites s ON s.person_id=b.person_id "
-            "WHERE b.domain=? AND s.allowed=1 AND s.name IS NOT NULL "
+            "WHERE b.domain=? AND s.allowed=1 AND s.lost_domain=0 AND s.name IS NOT NULL "
             "AND s.domain=b.domain",
             (hostname,),
         ).fetchone()
@@ -423,7 +469,8 @@ def host_allowed(hostname: str) -> bool:
             return True
         name, _, domain = hostname.partition(".")
         row = db.execute(
-            "SELECT 1 FROM sites WHERE name=? AND domain=? AND allowed=1",
+            "SELECT 1 FROM sites WHERE name=? AND domain=? AND allowed=1 "
+            "AND lost_domain=0",
             (name, domain),
         ).fetchone()
     return row is not None
@@ -484,7 +531,7 @@ def turn_on(
                 # A nameless row (left by the host) is filled in, never doubled.
                 filled = db.execute(
                     "UPDATE sites SET name=?, domain=?, live_version=NULL, offline=0, "
-                    "preview_token=? WHERE person_id=? AND name IS NULL AND allowed=1",
+                    "offline_by_host=0, lost_domain=0, preview_token=? WHERE person_id=? AND name IS NULL AND allowed=1",
                     (name, domain, token, person_id),
                 ).rowcount
                 if not filled:
@@ -516,7 +563,8 @@ def rename(
         try:
             with _db() as db:
                 db.execute(
-                    "UPDATE sites SET name=?, domain=?, preview_token=? WHERE person_id=?",
+                    "UPDATE sites SET name=?, domain=?, preview_token=?, lost_domain=0 "
+                    "WHERE person_id=?",
                     (name, domain, token, person_id),
                 )
         except sqlite3.IntegrityError:
@@ -533,27 +581,67 @@ def rename(
         new = get(person_id)
         _sync_site(new)  # new links first
         _remove_link(_host_link(old))
-        _remove_link(_preview_link(old.preview_token))
+        _remove_preview(old)
         return new
 
 
-def set_offline(person_id: str, offline: bool, new_token: bool = False) -> None:
+def set_offline(person_id: str, offline: bool, by_host: bool = False) -> None:
     """Take the site offline or put it online.
 
-    With new_token the site also gets a new preview link and the old one
-    stops at once (used when the host takes a site offline).
+    The host's offline also gives the site a new preview link, so the old one
+    stops at once, and only the host can put the site back online. The caller
+    checks that the person still has an address on the site's domain before
+    putting it online; online clears a lost domain.
     """
     with _lock:
         site = _require(person_id)
-        token = secrets.token_urlsafe(24) if new_token else site.preview_token
+        if not offline and site.offline_by_host and not by_host:
+            raise SiteError(MSG_HOST_OFFLINE)
+        if by_host:
+            from_host = offline
+        else:
+            from_host = site.offline_by_host and offline
+        token = (
+            secrets.token_urlsafe(24) if by_host and offline else site.preview_token
+        )
+        lost = site.lost_domain and offline
         with _db() as db:
             db.execute(
-                "UPDATE sites SET offline=?, preview_token=? WHERE person_id=?",
-                (1 if offline else 0, token, person_id),
+                "UPDATE sites SET offline=?, offline_by_host=?, lost_domain=?, "
+                "preview_token=? WHERE person_id=?",
+                (int(offline), int(from_host), int(lost), token, person_id),
             )
-        _sync_site(dataclasses.replace(site, offline=bool(offline), preview_token=token))
+        new = dataclasses.replace(
+            site, offline=bool(offline), offline_by_host=from_host,
+            lost_domain=lost, preview_token=token,
+        )
         if token != site.preview_token:
-            _remove_link(_preview_link(site.preview_token))
+            _remove_preview(site)
+        _sync_site(new)
+
+
+def lose_domain(person_id: str) -> None:
+    """The person has no address left on the site's domain.
+
+    The site goes offline, loses its links and preview, gets a new preview
+    token, and its name gets no certificate. Choosing another domain, or
+    putting the site online once the address is back, ends this.
+    """
+    with _lock:
+        site = get(person_id)
+        if site is None or site.lost_domain:
+            return
+        token = secrets.token_urlsafe(24)
+        with _db() as db:
+            db.execute(
+                "UPDATE sites SET offline=1, lost_domain=1, preview_token=? "
+                "WHERE person_id=?",
+                (token, person_id),
+            )
+        _remove_preview(site)
+        _sync_site(dataclasses.replace(
+            site, offline=True, lost_domain=True, preview_token=token
+        ))
 
 
 def set_allowed(person_id: str, allowed: bool) -> None:
@@ -618,7 +706,7 @@ def remove(person_id: str) -> None:
         site = get(person_id)
         if site is not None:
             _remove_link(_host_link(site))
-            _remove_link(_preview_link(site.preview_token))
+            _remove_preview(site)
         bare = [d for d, owner in _bare_rows() if owner == person_id]
         with _db() as db:
             db.execute("DELETE FROM bare_domains WHERE person_id=?", (person_id,))
@@ -783,7 +871,7 @@ def _go_live(person_id: str, number: int, new_token: bool) -> None:
         raise
     _sync_site(_require(person_id))
     if token != old.preview_token:
-        _remove_link(_preview_link(old.preview_token))
+        _remove_preview(old)
     _prune(person_id)
 
 

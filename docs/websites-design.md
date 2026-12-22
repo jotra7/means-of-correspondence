@@ -19,7 +19,7 @@ Every person with an address can have a website on the same domain, for example 
    - pastes an OpenRouter key and chooses a model,
    - sets a monthly spending cap per person in US dollars (default $2), and can change it for one person,
    - sees this month's spending per person, and the key's own OpenRouter limit and remaining balance when the key has one.
-4. Can stop one person from turning on a website, before or after they have one, and can take any site offline with one button. Stopping a person takes their site offline. Both keep the files.
+4. Can stop one person from turning on a website, before or after they have one, and can take any site offline with one button. Only the host can put a site they took offline back online. Stopping a person takes their site offline. Both keep the files.
 5. Can change one person's storage limit (default 50 MB).
 
 ```
@@ -66,7 +66,7 @@ people/<person-id>/uploads/          photos the person uploaded
 people/<person-id>/versions/<n>/     each published version
 hosts/<name>.<domain>                link to people/<person-id>/versions/<n>, or to placeholder
 hosts/<domain>                       link to a version, for a bare domain
-previews/<token>                     link to people/<person-id>/draft
+previews/<name>.<domain>/<token>     link to people/<person-id>/draft
 placeholder                          the shared "Under construction" page
 ```
 
@@ -97,7 +97,7 @@ A site name is a single label: lower-case letters, digits and `-`, 1 to 40 chara
 
 These names are reserved: `mail`, `webmail`, `www`, `autoconfig`, `autodiscover`, `mta-sts`, `_dmarc`, and the first labels of the install's own mail and webmail hostnames. A name already taken on that domain is refused.
 
-The person can change the name later. The old name stops answering, and the preview link changes. If the host removes the person's last address on the site's domain, the site goes offline until the person moves it to a domain they still have.
+The person can change the name later. The old name stops answering, and the preview link changes. If the host removes the person's last address on the site's domain, the site goes offline, its name stops answering and gets no certificate, and its preview link stops. This lasts until the person moves the site to a domain they still have, or the address comes back and the site is put online.
 
 ## Serving and certificates
 
@@ -132,9 +132,9 @@ The check path answers without the secret, because it reveals only names already
 
 ## Preview
 
-The draft is served at `name.ourfamily.com/.draft/<token>/` with the same headers as the live site. The token is random. It changes on every publish, when the site is renamed and when the host takes the site offline. It is shown only on the person's own pages. Anyone with the link can see the draft, and the conversation page says so.
+The draft is served at `name.ourfamily.com/.draft/<token>/` with the same headers as the live site. The token is random. It changes on every publish, when the site is renamed, when the host takes the site offline and when the person loses their last address on the site's domain. It is shown only on the person's own pages. Anyone with the link can see the draft, and the conversation page says so.
 
-The preview is on the site's own name. On the mail hostname it would put a page that anyone can write into on the same origin as the sign-in pages.
+The preview is on the site's own name, and works only there: a token opened on another site's name finds nothing. On the mail hostname it would put a page that anyone can write into on the same origin as the sign-in pages.
 
 ## The builder
 

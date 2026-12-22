@@ -146,7 +146,9 @@
 <button class="quiet" type="submit">Change</button>
 </form>
 
+{% if preview_url %}
 <p><a class="button quiet" href="{{ preview_url }}">Preview</a></p>
+{% endif %}
 <p>Anyone with the preview link can see your draft.</p>
 <form method="post" action="/me/site/publish">
 <input type="hidden" name="token" value="{{ token }}">
@@ -194,7 +196,9 @@
 <p><a class="button quiet" href="/me/site/versions">Versions</a></p>
 
 {% if site.offline %}
-{% if not site_lost_domain %}
+{% if site.offline_by_host %}
+<p>Your host took your website offline. Ask them to put it back online.</p>
+{% elif not site_lost_domain %}
 <form method="post" action="/me/site/online">
 <input type="hidden" name="token" value="{{ token }}">
 <button class="quiet" type="submit">Put online</button>

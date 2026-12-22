@@ -45,8 +45,16 @@ class Store:
                 "CREATE TABLE IF NOT EXISTS sites (person_id TEXT PRIMARY KEY, "
                 "name TEXT, domain TEXT, live_version INTEGER, "
                 "offline INTEGER DEFAULT 0, preview_token TEXT, "
-                "allowed INTEGER DEFAULT 1, storage_mb INTEGER)"
+                "allowed INTEGER DEFAULT 1, storage_mb INTEGER, "
+                "offline_by_host INTEGER DEFAULT 0, lost_domain INTEGER DEFAULT 0)"
             )
+            # Columns added after the first release of websites.
+            have = {row[1] for row in db.execute("PRAGMA table_info(sites)")}
+            for column in ("offline_by_host", "lost_domain"):
+                if column not in have:
+                    db.execute(
+                        f"ALTER TABLE sites ADD COLUMN {column} INTEGER DEFAULT 0"
+                    )
             db.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS sites_name_domain "
                 "ON sites (name, domain)"
