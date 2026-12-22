@@ -159,6 +159,25 @@
 <input type="file" name="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple required></label>
 <button class="quiet" type="submit">Upload photos</button>
 </form>
+{% if site_photos %}
+<table>
+<thead><tr><th>Photo</th><th>Size</th><th></th></tr></thead>
+<tbody>
+{% for p in site_photos %}
+<tr>
+<td data-label="Photo"><div><code>{{ p.name }}</code></div></td>
+<td data-label="Size"><div>{{ p.kb }} KB</div></td>
+<td><form method="post" action="/me/site/photo/delete" class="inline">
+<input type="hidden" name="token" value="{{ token }}">
+<input type="hidden" name="name" value="{{ p.name }}">
+<button class="danger" type="submit">Delete</button>
+</form></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+<p>A photo your draft or a published version uses stays there after you delete it here.</p>
+{% endif %}
 
 <form method="post" action="/me/site/zip" enctype="multipart/form-data">
 <input type="hidden" name="token" value="{{ token }}">

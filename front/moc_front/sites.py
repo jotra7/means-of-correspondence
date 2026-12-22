@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import filecmp
 import html
 import logging
 import os
@@ -347,8 +346,10 @@ def rebuild_links() -> None:
             for entry in (SITES_ROOT / sub).iterdir():
                 if entry.name not in wanted:
                     _remove_link(entry)
-        for leftover in (SITES_ROOT / "people").glob("*/.building-*"):
-            shutil.rmtree(leftover, ignore_errors=True)
+        # Folders left by a publish or zip import that stopped halfway.
+        for pattern in ("*/.building-*", "*/draft.new-*", "*/draft.old-*"):
+            for leftover in (SITES_ROOT / "people").glob(pattern):
+                shutil.rmtree(leftover, ignore_errors=True)
         # A version folder with no database row comes from a failed publish.
         for site in sites.values():
             known = {n for n, _ in versions(site.person_id)}
@@ -430,17 +431,36 @@ def host_allowed(hostname: str) -> bool:
 
 # ---------------------------------------------------------------- site life
 
+def replace_file(path: Path, data: bytes) -> None:
+    """Write data to path through a new file in the same folder.
+
+    Draft files can share their disk copy with published versions (hard
+    links), so a draft file is never changed in place: it is replaced. The
+    new file never follows a link.
+    """
+    tmp = path.with_name(f".tmp-{secrets.token_hex(6)}")
+    fd = os.open(
+        tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644
+    )
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
 def _write_starter(person_id: str, display_name: str) -> None:
     """Write the first draft: the poster page with the person's name."""
     draft = _person_dir(person_id) / "draft"
     starter = TEMPLATES / "starter"
     heading = html.escape(display_name.strip() or "My site")
     page = (starter / "index.html").read_text(encoding="utf-8")
-    (draft / "index.html").write_text(
-        page.replace("{{name}}", heading), encoding="utf-8"
-    )
-    shutil.copyfile(starter / "style.css", draft / "style.css")
-    shutil.copyfile(POSTER, draft / "poster.webp")
+    replace_file(draft / "index.html", page.replace("{{name}}", heading).encode("utf-8"))
+    replace_file(draft / "style.css", (starter / "style.css").read_bytes())
+    replace_file(draft / "poster.webp", POSTER.read_bytes())
 
 
 def turn_on(
@@ -517,15 +537,23 @@ def rename(
         return new
 
 
-def set_offline(person_id: str, offline: bool) -> None:
+def set_offline(person_id: str, offline: bool, new_token: bool = False) -> None:
+    """Take the site offline or put it online.
+
+    With new_token the site also gets a new preview link and the old one
+    stops at once (used when the host takes a site offline).
+    """
     with _lock:
         site = _require(person_id)
+        token = secrets.token_urlsafe(24) if new_token else site.preview_token
         with _db() as db:
             db.execute(
-                "UPDATE sites SET offline=? WHERE person_id=?",
-                (1 if offline else 0, person_id),
+                "UPDATE sites SET offline=?, preview_token=? WHERE person_id=?",
+                (1 if offline else 0, token, person_id),
             )
-        _sync_site(dataclasses.replace(site, offline=bool(offline)))
+        _sync_site(dataclasses.replace(site, offline=bool(offline), preview_token=token))
+        if token != site.preview_token:
+            _remove_link(_preview_link(site.preview_token))
 
 
 def set_allowed(person_id: str, allowed: bool) -> None:
@@ -596,6 +624,11 @@ def remove(person_id: str) -> None:
             db.execute("DELETE FROM bare_domains WHERE person_id=?", (person_id,))
             db.execute("DELETE FROM site_versions WHERE person_id=?", (person_id,))
             db.execute("DELETE FROM sites WHERE person_id=?", (person_id,))
+            # The builder's conversation, run and cap go too. Spending
+            # records stay for the host's accounts.
+            db.execute("DELETE FROM builder_messages WHERE person_id=?", (person_id,))
+            db.execute("DELETE FROM builder_runs WHERE person_id=?", (person_id,))
+            db.execute("DELETE FROM builder_caps WHERE person_id=?", (person_id,))
         for domain in bare:
             _remove_link(SITES_ROOT / "hosts" / domain)
         shutil.rmtree(_person_dir(person_id), ignore_errors=True)
@@ -611,11 +644,17 @@ def _require(person_id: str) -> Site:
 # ---------------------------------------------------------------- storage
 
 
-def usage_bytes(person_id: str) -> int:
-    """Bytes a person's folder uses, with each file on disk counted once."""
+def usage_bytes(person_id: str, exclude: tuple[Path, ...] = ()) -> int:
+    """Bytes a person's folder uses, with each file on disk counted once.
+
+    Folders in exclude are left out. A file they share with a folder that is
+    counted (a hard link) still counts once.
+    """
+    skip = {os.path.normpath(p) for p in exclude}
     seen: set[tuple[int, int]] = set()
     total = 0
-    for root, _dirs, files in os.walk(_person_dir(person_id), followlinks=False):
+    for root, dirs, files in os.walk(_person_dir(person_id), followlinks=False):
+        dirs[:] = [d for d in dirs if os.path.normpath(os.path.join(root, d)) not in skip]
         for name in files:
             try:
                 st = os.lstat(os.path.join(root, name))
@@ -688,15 +727,6 @@ def _next_number(person_id: str) -> int:
     return highest + 1
 
 
-def _same_bytes(a: Path, b: Path) -> bool:
-    try:
-        if a.stat().st_size != b.stat().st_size:
-            return False
-        return filecmp.cmp(a, b, shallow=False)
-    except OSError:
-        return False
-
-
 def _kind(path: Path) -> str | None:
     """"file", "dir" or None. A link or anything else is None (never followed)."""
     try:
@@ -710,12 +740,14 @@ def _kind(path: Path) -> str | None:
     return None
 
 
-def _copy_tree(src: Path, dst: Path, previous: Path | None, link_all: bool) -> None:
-    """Copy src into dst. A file equal to the same path in previous is linked.
+def _link_tree(src: Path, dst: Path) -> None:
+    """Hard-link every file in src into a new folder dst.
 
-    With link_all every file is hard-linked from src (used to put a version
-    back). Only regular files and folders are copied. A link, or anything
-    else, is skipped and never followed, so no site file is ever a link.
+    The copy uses no extra space. That is safe because nothing changes a
+    site file in place: the draft's writers replace a file with a new one,
+    and versions never change. Only regular files and folders are linked. A
+    link, or anything else, is skipped and never followed, so no site file
+    is ever a link.
     """
     dst.mkdir(parents=True)
     for root, dirs, files in os.walk(src, followlinks=False):
@@ -729,21 +761,7 @@ def _copy_tree(src: Path, dst: Path, previous: Path | None, link_all: bool) -> N
             source = Path(root) / f
             if _kind(source) != "file":
                 continue
-            target = dst / rel / f
-            if link_all:
-                os.link(source, target, follow_symlinks=False)
-                continue
-            earlier = previous / rel / f if previous is not None else None
-            if (
-                earlier is not None
-                and _kind(earlier) == "file"
-                and _same_bytes(source, earlier)
-            ):
-                os.link(earlier, target, follow_symlinks=False)
-            else:
-                with open(source, "rb") as fin, open(target, "xb") as fout:
-                    shutil.copyfileobj(fin, fout)
-                shutil.copystat(source, target, follow_symlinks=False)
+            os.link(source, dst / rel / f, follow_symlinks=False)
 
 
 def _go_live(person_id: str, number: int, new_token: bool) -> None:
@@ -783,25 +801,30 @@ def _prune(person_id: str) -> None:
         shutil.rmtree(_version_dir(person_id, number), ignore_errors=True)
 
 
+LIMIT_ADVICE = "Delete some photos, or ask your host to raise your limit."
+
+
+def limit_message(person_id: str) -> str:
+    mb = storage_limit(person_id) // (1024 * 1024)
+    return f"This would pass your storage limit of {mb} MB. {LIMIT_ADVICE}"
+
+
 def publish(person_id: str) -> int:
-    """Copy the draft into a new version and make it live. Return its number."""
+    """Link the draft into a new version and make it live. Return its number."""
     with _lock:
-        site = _require(person_id)
+        _require(person_id)
         person = _person_dir(person_id)
         number = _next_number(person_id)
-        previous = (
-            _version_dir(person_id, site.live_version)
-            if site.live_version is not None
-            else None
+        # Versions beyond the newest 20 go once the new one is live, so they
+        # do not count against the limit.
+        leaving = tuple(
+            _version_dir(person_id, n) for n, _at in versions(person_id)[KEEP_VERSIONS - 1:]
         )
         building = person / f".building-{secrets.token_hex(6)}"
         try:
-            _copy_tree(person / "draft", building, previous, link_all=False)
-            if usage_bytes(person_id) > storage_limit(person_id):
-                raise SiteError(
-                    "Publishing would use more space than your limit allows. "
-                    "Remove some files or photos and try again."
-                )
+            _link_tree(person / "draft", building)
+            if usage_bytes(person_id, exclude=leaving) > storage_limit(person_id):
+                raise SiteError(limit_message(person_id))
             (person / "versions").mkdir(exist_ok=True)
             os.rename(building, _version_dir(person_id, number))
         except BaseException:
@@ -821,7 +844,7 @@ def put_back(person_id: str, version: int) -> int:
         number = _next_number(person_id)
         building = person / f".building-{secrets.token_hex(6)}"
         try:
-            _copy_tree(_version_dir(person_id, version), building, None, link_all=True)
+            _link_tree(_version_dir(person_id, version), building)
             os.rename(building, _version_dir(person_id, number))
         except BaseException:
             shutil.rmtree(building, ignore_errors=True)

@@ -56,8 +56,10 @@ async def lifespan(_app: FastAPI):
     """Run the delivery failure checker while the front is up."""
     try:
         sites.rebuild_links()
-    except OSError as err:
-        logging.getLogger(__name__).warning("Website links not rebuilt: %s", err)
+    except Exception as err:  # noqa: BLE001 - the front starts anyway
+        logging.getLogger(__name__).warning(
+            "Website links not rebuilt: %s", type(err).__name__
+        )
     builder.mark_interrupted()
     task = asyncio.create_task(notices.run_forever())
     cleanup = asyncio.create_task(sso.discard_expired())
@@ -1129,7 +1131,9 @@ def person_site(
                     request, person.id, 400,
                     errors=[f"They no longer have an address on {site.domain}. They need to choose another domain first."],
                 )
-        sites.set_offline(person.id, action == "offline")
+        # The host's offline also gives the draft a new preview link, so the
+        # old one stops.
+        sites.set_offline(person.id, action == "offline", new_token=action == "offline")
         message = (
             "Their website is offline. Its files are kept."
             if action == "offline"
@@ -1723,6 +1727,7 @@ def site_context(person) -> dict:
         "builder_on": False,
         "spent": "0.00",
         "cap": "0.00",
+        "site_photos": [],
     }
     if site is None:
         if not sites.is_allowed(person.id):
@@ -1739,6 +1744,11 @@ def site_context(person) -> dict:
     context["site_lost_domain"] = site.domain not in domains
     context["usage_mb"] = round(sites.usage_bytes(person.id) / (1024 * 1024), 1)
     context["limit_mb"] = sites.storage_limit(person.id) // (1024 * 1024)
+    if site.allowed:
+        context["site_photos"] = [
+            {"name": p["name"], "kb": max(1, round(p["bytes"] / 1024))}
+            for p in uploads.list_uploads(person.id, sizes=False)
+        ]
     if site.offline:
         context["site_state"] = "offline"
     elif site.live_version is None:
@@ -2161,6 +2171,18 @@ def me_site_photo(
     return site_done(request, f"Added {saved} photo{'' if saved == 1 else 's'}.")
 
 
+@app.post("/me/site/photo/delete", response_class=HTMLResponse)
+def me_site_photo_delete(request: Request, name: str = Form(""), token: str = Form("")):
+    auth.check_form_token(request, token)
+    person = require_person(request, get_stalwart())
+    try:
+        allowed_site(person)
+        uploads.delete_photo(person.id, name)
+    except sites.SiteError as exc:
+        return site_error(request, person, str(exc))
+    return site_done(request, f"Deleted {name}.")
+
+
 @app.post("/me/site/zip", response_class=HTMLResponse)
 def me_site_zip(
     request: Request, file: UploadFile | None = File(default=None), token: str = Form("")
@@ -2198,12 +2220,18 @@ def me_site_putback(request: Request, version: str = Form(""), token: str = Form
     auth.check_form_token(request, token)
     person = require_person(request, get_stalwart())
     try:
-        allowed_site(person)
+        site = allowed_site(person)
         if not version.isdigit():
             raise sites.SiteError("That version no longer exists.")
         sites.put_back(person.id, int(version))
     except sites.SiteError as exc:
         return site_error(request, person, str(exc))
+    if site.offline:
+        return site_done(
+            request,
+            f"Version {int(version)} is back as your newest version. "
+            "Your website stays offline until you put it online.",
+        )
     return site_done(request, f"Version {int(version)} is live again.")
 
 

@@ -18,7 +18,6 @@ import stat
 import struct
 import zipfile
 import zlib
-from pathlib import Path
 
 from . import sites
 from .sites import SERVED_TYPES, SiteError
@@ -346,11 +345,6 @@ def _check_photo(filename: str, data: bytes) -> tuple[str, str]:
     return kind, ext
 
 
-def _limit_message(person_id: str) -> str:
-    mb = sites.storage_limit(person_id) // (1024 * 1024)
-    return f"This would pass your storage limit of {mb} MB."
-
-
 def save_photo(person_id: str, filename: str, data: bytes) -> str:
     """Store a photo in the person's uploads folder. Return the stored name."""
     if len(data) > MAX_PHOTO_BYTES:
@@ -359,7 +353,7 @@ def save_photo(person_id: str, filename: str, data: bytes) -> str:
     clean = strip_metadata(kind, data)
     with sites._lock:
         if sites.usage_bytes(person_id) + len(clean) > sites.storage_limit(person_id):
-            raise SiteError(_limit_message(person_id))
+            raise SiteError(sites.limit_message(person_id))
         stem = _stored_name(filename)[0]
         n = 1
         while True:
@@ -381,8 +375,29 @@ def save_photo(person_id: str, filename: str, data: bytes) -> str:
             return name
 
 
-def list_uploads(person_id: str) -> list[dict]:
-    """Photos in the person's uploads folder, by name."""
+def delete_photo(person_id: str, name: str) -> None:
+    """Delete one photo from the person's uploads folder.
+
+    Only a regular file directly in the uploads folder is deleted, never a
+    link or a folder. A copy the draft or a version still uses stays there.
+    """
+    with sites._lock:
+        path = sites.safe_path(person_id, "uploads", name)
+        folder = sites.safe_path(person_id, "uploads", "x").parent
+        try:
+            mode = os.lstat(path).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            mode = None
+        if path.parent != folder or mode is None or not stat.S_ISREG(mode):
+            raise SiteError("That photo was not found.")
+        os.unlink(path)
+
+
+def list_uploads(person_id: str, sizes: bool = True) -> list[dict]:
+    """Photos in the person's uploads folder, by name.
+
+    Without sizes the photos are not read, and width and height are None.
+    """
     folder = sites.safe_path(person_id, "uploads", "x").parent
     result: list[dict] = []
     try:
@@ -397,11 +412,13 @@ def list_uploads(person_id: str) -> list[dict]:
             continue
         if not stat.S_ISREG(st.st_mode):
             continue
-        try:
-            data = path.read_bytes()
-        except OSError:
-            continue
-        size = image_size(data)
+        size = None
+        if sizes:
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            size = image_size(data)
         result.append(
             {
                 "name": name,
@@ -439,21 +456,6 @@ def _read_counted(zf: zipfile.ZipFile, info: zipfile.ZipInfo, total: int) -> tup
     return bytes(buf), total
 
 
-def _folder_bytes(path: Path) -> int:
-    total = 0
-    seen: set[tuple[int, int]] = set()
-    for root, _dirs, files in os.walk(path, followlinks=False):
-        for f in files:
-            try:
-                st = os.lstat(os.path.join(root, f))
-            except OSError:
-                continue
-            if stat.S_ISREG(st.st_mode) and (st.st_dev, st.st_ino) not in seen:
-                seen.add((st.st_dev, st.st_ino))
-                total += st.st_size
-    return total
-
-
 def import_zip(person_id: str, data: bytes) -> list[str]:
     """Replace the draft with the files in a zip. Return the skipped names."""
     if len(data) > MAX_ZIP_BYTES:
@@ -477,6 +479,10 @@ def import_zip(person_id: str, data: bytes) -> list[str]:
         total = 0
         written = 0
         with sites._lock:
+            # Folders left by an import that stopped halfway.
+            for pattern in ("draft.new-*", "draft.old-*"):
+                for leftover in person.glob(pattern):
+                    shutil.rmtree(leftover, ignore_errors=True)
             new.mkdir(parents=True)
             try:
                 for info in infos:
@@ -529,11 +535,12 @@ def import_zip(person_id: str, data: bytes) -> list[str]:
                     written += 1
                 if not written:
                     raise SiteError("That zip has no files this site can show.")
-                # The old draft is replaced, so its bytes do not count. The new
-                # one is already inside usage_bytes.
-                after = sites.usage_bytes(person_id) - _folder_bytes(draft)
+                # The old draft is replaced, so it does not count, except the
+                # files it shares with versions. The new one is already inside
+                # the person's folder.
+                after = sites.usage_bytes(person_id, exclude=(draft,))
                 if after > sites.storage_limit(person_id):
-                    raise SiteError(_limit_message(person_id))
+                    raise SiteError(sites.limit_message(person_id))
                 had_draft = draft.exists() or draft.is_symlink()
                 if had_draft:
                     os.rename(draft, old)

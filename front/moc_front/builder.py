@@ -59,6 +59,8 @@ MAX_RUNNING = 3
 MAX_TOKENS = 8000
 REQUEST_TIMEOUT = 120
 HISTORY_MESSAGES = 20
+# A run still marked working after this long is treated as stopped.
+STALE_RUN_SECONDS = 60 * 60
 MAX_WRITE_BYTES = 200 * 1024
 MAX_MESSAGE_CHARS = 4000
 TEXT_TYPES = frozenset({".html", ".css", ".txt", ".svg"})
@@ -67,6 +69,7 @@ MICRODOLLARS_PER_CENT = 10_000
 FORBIDDEN = re.compile(r"(?i)<script|\bon[a-z]+\s*=|javascript:")
 
 MSG_RESTARTED = "The server restarted. Your draft keeps what was written."
+MSG_STALE = "The assistant stopped. Your draft keeps what was written."
 MSG_NO_ANSWER = "The assistant did not answer. Try again in a minute."
 MSG_BUSY = "The assistant is already working on your site. Wait for it to finish."
 MSG_FULL = "The assistant is busy with other people. Try again in a minute."
@@ -427,22 +430,40 @@ def key_status() -> dict | None:
 # -------------------------------------------------------------- runs, history
 
 
+def _stale_before() -> int:
+    return int(time.time()) - STALE_RUN_SECONDS
+
+
 def run_state(person_id: str) -> tuple[str, str]:
     """(state, message). With no run yet, ("done", "")."""
     with _db() as db:
         row = db.execute(
-            "SELECT state, message FROM builder_runs WHERE person_id=?", (person_id,)
+            "SELECT state, message, started_at FROM builder_runs WHERE person_id=?",
+            (person_id,),
         ).fetchone()
     if not row:
         return ("done", "")
+    if row[0] == "working" and (row[2] or 0) < _stale_before():
+        return ("stopped", MSG_STALE)
     return (row[0], row[1] or "")
 
 
-def _set_run(person_id: str, state: str, message: str) -> None:
+def _working(db, person_id: str) -> bool:
+    """True while the person has a run marked working that is not stale."""
+    row = db.execute(
+        "SELECT 1 FROM builder_runs WHERE person_id=? AND state='working' "
+        "AND started_at>=?",
+        (person_id, _stale_before()),
+    ).fetchone()
+    return row is not None
+
+
+def _set_run(person_id: str, state: str, message: str, started: int) -> None:
+    """End the run that started at started. A newer run is left alone."""
     with _db() as db:
         db.execute(
-            "UPDATE builder_runs SET state=?, message=? WHERE person_id=?",
-            (state, message, person_id),
+            "UPDATE builder_runs SET state=?, message=? WHERE person_id=? AND started_at=?",
+            (state, message, person_id, started),
         )
 
 
@@ -469,10 +490,7 @@ def clear(person_id: str) -> None:
     """Forget the conversation. Spending records stay."""
     with _db() as db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute(
-            "SELECT state FROM builder_runs WHERE person_id=?", (person_id,)
-        ).fetchone()
-        if row and row[0] == "working":
+        if _working(db, person_id):
             raise BuilderError(MSG_BUSY)
         db.execute("DELETE FROM builder_messages WHERE person_id=?", (person_id,))
         db.execute("DELETE FROM builder_runs WHERE person_id=?", (person_id,))
@@ -506,16 +524,15 @@ def start_run(person_id: str, display_name: str, text: str) -> None:
         raise BuilderError(MSG_LONG)
     if _cap_reached(person_id):
         raise BuilderError(_limit_message())
+    started = int(time.time())
     with _db() as db:
         # One transaction, so two requests cannot both pass the checks.
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute(
-            "SELECT state FROM builder_runs WHERE person_id=?", (person_id,)
-        ).fetchone()
-        if row and row[0] == "working":
+        if _working(db, person_id):
             raise BuilderError(MSG_BUSY)
         working = db.execute(
-            "SELECT COUNT(*) FROM builder_runs WHERE state='working'"
+            "SELECT COUNT(*) FROM builder_runs WHERE state='working' AND started_at>=?",
+            (_stale_before(),),
         ).fetchone()[0]
         if working >= MAX_RUNNING:
             raise BuilderError(MSG_FULL)
@@ -523,16 +540,16 @@ def start_run(person_id: str, display_name: str, text: str) -> None:
             "INSERT INTO builder_runs (person_id, state, started_at, message) "
             "VALUES (?, 'working', ?, '') ON CONFLICT(person_id) DO UPDATE SET "
             "state='working', started_at=excluded.started_at, message=''",
-            (person_id, int(time.time())),
+            (person_id, started),
         )
     thread = threading.Thread(
-        target=_run, args=(person_id, display_name, text), daemon=True,
+        target=_run, args=(person_id, display_name, text, started), daemon=True,
         name=f"builder-{person_id}",
     )
     try:
         thread.start()
     except BaseException:
-        _set_run(person_id, "failed", MSG_BROKEN)
+        _set_run(person_id, "failed", MSG_BROKEN, started)
         raise
 
 
@@ -604,28 +621,14 @@ def _existing_file_size(path: Path, rel: str) -> int:
     return os.lstat(path).st_size
 
 
-def _replace_file(path: Path, data: bytes) -> None:
-    """Write data to path through a new file in the same folder, never following a link."""
-    tmp = path.with_name(f".tmp-{secrets.token_hex(6)}")
-    fd = os.open(
-        tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644
-    )
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-        os.replace(tmp, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-        raise
-
-
 def _storage_check(person_id: str, adding: int) -> None:
     if sites.usage_bytes(person_id) + adding > sites.storage_limit(person_id):
         mb = sites.storage_limit(person_id) // (1024 * 1024)
         raise _Refused(
             f"This would pass the person's storage limit of {mb} MB. "
-            "Make the file smaller or delete files that are not needed."
+            "Make the file smaller or delete files that are not needed. "
+            "The person can delete photos on their page, or ask their host "
+            "to raise the limit."
         )
 
 
@@ -690,7 +693,7 @@ def tool_write_file(person_id: str, path: object, content: object) -> str:
         old = _existing_file_size(full, str(path))
         _storage_check(person_id, len(data) - old)
         _make_parents(draft, full)
-        _replace_file(full, data)
+        sites.replace_file(full, data)
     return f"Wrote {path} ({len(data)} bytes)."
 
 
@@ -728,6 +731,11 @@ def tool_list_uploads(person_id: str) -> str:
 
 
 def tool_copy_upload(person_id: str, name: object, path: object) -> str:
+    """Put an upload into the draft as a hard link, so it uses no extra space.
+
+    Uploads are written once and never changed, and the draft's writers
+    replace files instead of changing them, so the shared copy never changes.
+    """
     with sites._lock:
         draft = _draft_dir(person_id)
         src = _safe(person_id, "uploads", name)
@@ -741,16 +749,26 @@ def tool_copy_upload(person_id: str, name: object, path: object) -> str:
         except OSError:
             raise _Refused(f"There is no upload named {name}.") from None
         with os.fdopen(fd, "rb") as fh:
-            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
-                raise _Refused(f"There is no upload named {name}.")
-            data = fh.read(uploads.MAX_PHOTO_BYTES + 1)
-        if len(data) > uploads.MAX_PHOTO_BYTES:
-            raise _Refused(f"{name} is too large to copy.")
+            st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise _Refused(f"There is no upload named {name}.")
         _check_parents(draft, dst)
-        old = _existing_file_size(dst, str(path))
-        _storage_check(person_id, len(data) - old)
+        _existing_file_size(dst, str(path))  # refuses a link or a folder
         _make_parents(draft, dst)
-        _replace_file(dst, data)
+        tmp = dst.with_name(f".tmp-{secrets.token_hex(6)}")
+        os.link(src, tmp, follow_symlinks=False)
+        try:
+            # The new name must be the same file that was checked above.
+            linked = os.lstat(tmp)
+            if not stat.S_ISREG(linked.st_mode) or (linked.st_dev, linked.st_ino) != (
+                st.st_dev, st.st_ino
+            ):
+                raise _Refused(f"There is no upload named {name}.")
+            os.replace(tmp, dst)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
     return f"Copied {name} to {path}."
 
 
@@ -847,7 +865,7 @@ def _context_message(person_id: str, display_name: str) -> str:
     )
 
 
-def _run(person_id: str, display_name: str, text: str) -> None:
+def _run(person_id: str, display_name: str, text: str, started: int) -> None:
     state, message = "failed", MSG_BROKEN
     reply: str | None = None
     try:
@@ -861,19 +879,36 @@ def _run(person_id: str, display_name: str, text: str) -> None:
         log.warning("Builder run failed: %s", type(err).__name__)
     finally:
         try:
-            _save_message(person_id, "user", text)
-            if reply is not None:
-                _save_message(person_id, "assistant", reply)
+            # A person deleted during the run leaves no conversation behind.
+            if sites.get(person_id) is not None:
+                _save_message(person_id, "user", text)
+                if reply is not None:
+                    _save_message(person_id, "assistant", reply)
         finally:
-            _set_run(person_id, state, message)
+            _set_run(person_id, state, message, started)
 
 
-def _converse(person_id: str, display_name: str, text: str) -> str:
+def _check_allowed(person_id: str) -> tuple[str, str]:
+    """Return (key, model), or stop the run when the host turned the builder
+    off, or the person's site is gone or stopped."""
     store = auth.get_store()
     key = store.get(KEY_SETTING)
     model = store.get(MODEL_SETTING)
     if not key or not model:
         raise _Stop("failed", MSG_OFF)
+    try:
+        site = sites.get(person_id)
+    except SiteError:
+        site = None
+    if site is None:
+        raise _Stop("failed", MSG_NO_SITE)
+    if not site.allowed:
+        raise _Stop("failed", sites.MSG_FORBIDDEN)
+    return key, model
+
+
+def _converse(person_id: str, display_name: str, text: str) -> str:
+    _check_allowed(person_id)
     messages: list[dict] = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": _context_message(person_id, display_name)},
@@ -884,6 +919,9 @@ def _converse(person_id: str, display_name: str, text: str) -> str:
 
     calls = 0
     while True:
+        # Checked before every request, so turning the builder off or
+        # stopping the person ends the run at once.
+        key, model = _check_allowed(person_id)
         if _cap_reached(person_id):
             raise _Stop("failed", _limit_message())
         resp = _request(person_id, key, model, messages)
