@@ -26,6 +26,7 @@
   <nav aria-label="Main">
     <ul>
       <li><a href="#what-you-get">What you get</a></li>
+      <li><a href="#websites">Websites</a></li>
       <li><a href="#economics">Economics</a></li>
       <li><a href="#install">Install</a></li>
       <li><a href="https://github.com/jotra7/means-of-correspondence">Source on GitHub</a></li>
@@ -74,6 +75,7 @@
       <li>The mail apps people already use on iPhone, Android, Mac and Windows. Apple users can download a configuration profile. Everyone else gets their settings in ordinary language.</li>
       <li>Calendar and contact sync through compatible apps.</li>
       <li>Webmail for anyone with a browser.</li>
+      <li>A personal website for each person at <code>name.yourfamily.com</code>, with an optional builder that writes it from a conversation.</li>
       <li>A setup page that walks you through DNS, checks your work and tells you what is missing.</li>
       <li>One-time invitations that let people choose their own passwords and set up their devices.</li>
       <li>Outgoing delivery through an established sending service, so you do not have to build a reputation for your own mail server.</li>
@@ -82,6 +84,15 @@
     </ul>
     <p>Underneath it all are <a href="https://stalw.art">Stalwart</a>, an excellent open-source mail server, and <a href="https://roundcube.net">Roundcube</a>, an excellent open-source webmail client. We did not write a mail server. We have families.</p>
     <p>There is no central Means of Correspondence server and no account with us. We have no idea how many of you there are.</p>
+  </div>
+</section>
+
+<section id="websites" class="band" aria-labelledby="websites-title">
+  <div class="measure">
+    <h2 id="websites-title">Websites</h2>
+    <p>Every person can have a website at <code>name.yourfamily.com</code>. The host adds one DNS record, <code>*.yourfamily.com</code>, pointing at the server. Each person then turns their site on, picks the name, and uploads their own files or starts from a plain page. Nothing goes live until they look at a preview and press Publish, and earlier versions can be put back.</p>
+    <p>The builder is optional. Paste an OpenRouter key into the setup page and people can describe the site they want and watch the draft change. You pay OpenRouter for what the builder uses, $2 a month per person unless you change it. Without a key, people still upload and publish their own pages.</p>
+    <p>Sites are static: HTML, CSS, images and fonts, and no scripts. Each person gets 50 MB. Site names are public, because every certificate appears in public logs. Behind another web server, websites need that server to be Caddy.</p>
   </div>
 </section>
 
@@ -103,6 +114,7 @@
           <tr><th scope="row">Email aliases</th><td data-label="Google Workspace">30 per person</td><td data-label="The Collective">As many as you like</td></tr>
           <tr><th scope="row">Outgoing email</th><td data-label="Google Workspace">2,000 a day per person</td><td data-label="The Collective">1,000 a month for everyone together, about 4 a day each (free sending plan)</td></tr>
           <tr><th scope="row">Storage</th><td data-label="Google Workspace">30 GB pooled per person</td><td data-label="The Collective">Whatever you provision</td></tr>
+          <tr><th scope="row">Website builder (optional)</th><td data-label="Google Workspace">Not included</td><td data-label="The Collective">What OpenRouter charges, capped per person by you</td></tr>
           <tr><th scope="row">Technical support</th><td data-label="Google Workspace">Google</td><td data-label="The Collective">The family member who installed this</td></tr>
         </tbody>
         <tfoot>

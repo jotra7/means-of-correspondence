@@ -28,6 +28,7 @@ Bring a domain and a cheap server. Run one command. Hand out addresses.
 - Support for the mail apps people already use on iPhone, Android, Mac and Windows.
 - Calendar and contact synchronization through compatible apps.
 - Webmail for anyone with a browser.
+- A personal website for each person at `name.yourfamily.com`, with an optional builder that writes it from a conversation.
 - A setup page that walks you through DNS, checks your work and tells you what's missing.
 - One-time invitations that let people choose their own passwords and configure their devices.
 - Outgoing delivery through an established sending service, without having to establish the reputation of your own mail server.
@@ -121,6 +122,14 @@ Apple users can download a configuration profile. Everyone else gets the setting
 
 From then on, they use email exactly as they did before, blissfully unaware that a revolution occurred.
 
+## Websites
+
+Every person can have a website at `name.yourfamily.com`. The host adds one DNS record, `*.yourfamily.com`, pointing at the server. Each person then turns their site on from their account page, picks the name, and uploads their own files or starts from a plain page. Nothing goes live until they look at a preview and press Publish, and earlier versions can be put back.
+
+The builder is optional. Paste an OpenRouter key into the setup page and people can describe the site they want ("a page about my garden, in green, with my three photos") and watch the draft change. You pay OpenRouter for what the builder uses, $2 a month per person unless you change it. Without a key, people still upload and publish their own pages.
+
+Sites are static: HTML, CSS, images and fonts, and no scripts. Each person gets 50 MB. Site names are public, because every certificate appears in public logs, so a person chooses a name before anything is requested. Behind another web server, websites need that server to be Caddy. The [host guide](docs/host-guide.md#websites) has the details.
+
 ## The Economics of Liberation
 
 Consider a family of eight.
@@ -134,6 +143,7 @@ Consider a family of eight.
 | Email aliases | 30 per person | As many as you like |
 | Outgoing email | 2,000 a day per person | 1,000 a month for everyone together, about 4 a day each (free sending plan) |
 | Storage | 30 GB pooled per person | Whatever you provision |
+| Website builder (optional) | Not included | What OpenRouter charges, capped per person by you |
 | Technical support | Google | The family member who installed this |
 | **Annual savings** | | **~$612** |
 

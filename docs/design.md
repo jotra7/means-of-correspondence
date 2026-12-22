@@ -194,3 +194,5 @@ Following John's rule, the builder writes no tests. Codex writes them afterward 
 - A person over their daily limit is refused, and other people can still send.
 - The SMTP2GO sign-in and API key do not appear in any page, response or log.
 - Mail restored from the nightly copy onto a fresh server is all there.
+
+Personal websites and the optional builder are designed in [websites-design.md](websites-design.md).
