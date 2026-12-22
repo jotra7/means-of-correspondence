@@ -12,7 +12,7 @@ Means of Correspondence gives a family email on its own domain. A website for ea
 - Hosting is built in and free. A person can upload their own files or start from a plain starter page.
 - The AI builder is an add-on. The host pastes an OpenRouter key to turn it on. A person then describes the site on their own page (`/me`), and the builder writes it.
 - Sites are static: HTML, CSS, images and fonts. Published pages run no JavaScript.
-- Nothing goes live until the person looks at a preview and presses Publish. Earlier versions are kept, and the person can put one back.
+- Nothing goes live until the person presses Publish. A preview is available first. Earlier versions are kept, and the person can put one back.
 
 ### What the host does
 

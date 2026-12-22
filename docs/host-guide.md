@@ -56,7 +56,7 @@ The first time someone visits a site name, the server asks Let's Encrypt for a c
 
 ### The builder
 
-The builder is off until you save an OpenRouter key on the Websites page, with a model. The key is shown to nobody afterward. Every request the builder makes is paid from that key, so give the key its own spending limit in OpenRouter. Each person can spend $2.00 a month on the builder by default. Change the default on the Websites page, or one person's limit on their page under People. The month is the calendar month in UTC. When OpenRouter bills a request without saying what it cost, or a request may have been billed without a usable answer, the person is charged an estimate, so the limit still holds. Turn the builder off with the button on the same page. That removes the key and leaves every site as it is.
+The builder is off until you save an OpenRouter key on the Websites page, with a model. The key is shown to nobody afterward. Every request the builder makes is paid from that key, so give the key its own spending limit in OpenRouter. Each person can spend $2.00 a month on the builder by default. Change the default on the Websites page, or one person's limit on their page under People. The month is the calendar month in UTC. When OpenRouter answers a request without saying what it cost, the person is charged the rest of their monthly limit. When a request may have been billed but failed, the person is charged an estimate from OpenRouter's prices for the model, or the rest of the limit when no prices are available. So the limit still holds. Turn the builder off with the button on the same page. That removes the key and leaves every site as it is.
 
 ### Limits and control
 
@@ -71,7 +71,7 @@ Every site name appears in the public lists of web certificates, where anyone ca
 
 ### Behind another web server
 
-Websites work behind another web server only when it is Caddy. Other web servers cannot get a certificate for a new name on request. `mocmail install --behind-proxy` and `mocmail certificate` print the extra blocks for Caddy: one for the global options at the top of the Caddyfile, and a catch-all `https://` block. The catch-all must come after all your other sites. It uses `tls { on_demand }` and passes to `127.0.0.1:8480` with the same secret as the other blocks. The global block asks `http://127.0.0.1:8480/moc-site-check` before Caddy requests a certificate. If you run a different web server, the mail server and webmail work as before and websites stay unavailable.
+Websites work behind another web server only when it is Caddy. Other web servers cannot get a certificate for a new name on request. `mocmail install --behind-proxy` and `mocmail certificate` print the extra blocks for Caddy: one for the global options at the top of the Caddyfile, and a catch-all `https://` block. The catch-all must come after all your other sites. It uses `tls { on_demand }` and passes to `127.0.0.1:8480` with the same secret as the other blocks. The global block asks `http://127.0.0.1:8480/moc-site-check` before Caddy requests a certificate. The printed blocks have no port 80 redirect for site names, so `http://name.yourfamily.com` does not redirect to HTTPS unless you add a redirect yourself. If you run a different web server, the mail server and webmail work as before and websites stay unavailable.
 
 ## What the server keeps
 

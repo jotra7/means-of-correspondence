@@ -332,6 +332,12 @@ print_proxy_blocks() {
 		say "	}"
 		say "}"
 	done
+	print_site_blocks "$secret"
+}
+
+# The extra Caddy blocks for personal websites. They hold the proxy secret.
+print_site_blocks() {
+	local secret=$1
 	say ""
 	say "Personal websites need one more pair of blocks, for Caddy only. The first goes"
 	say "inside the global options block at the top of your Caddyfile (merge it with an"
@@ -1157,6 +1163,13 @@ cmd_certificate() {
 		stop "Your web server does not pass $host on to 127.0.0.1:$PROXY_PORT yet. Nothing was changed."
 	fi
 	provision tools python -m moc_front.provision certificate
+	if behind_proxy; then
+		say ""
+		say "To serve people's websites, add these to your web server's Caddyfile:"
+		print_site_blocks "$(proxy_secret)"
+		say "The X-Moc-Proxy-Secret line is a secret. Let only root and the web server read"
+		say "that file."
+	fi
 	say "Check the certificates in a few minutes with: sudo $0 status"
 }
 
